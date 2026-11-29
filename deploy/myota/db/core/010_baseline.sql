@@ -269,59 +269,6 @@ CREATE TABLE IF NOT EXISTS account_role (
     updated_at        timestamptz NOT NULL DEFAULT now()
 );
 
--- ───────────────────────────────────────────────────────────────────────────────
--- Additive changes
---
--- `CREATE TABLE IF NOT EXISTS` above is idempotent for a fresh database and a no-op for
--- an existing one, so a column added to a CREATE statement never reaches a database that
--- already has the table. These statements are the way to add one: idempotent, and applied
--- by the same migration run.
--- ───────────────────────────────────────────────────────────────────────────────
-
--- Suspension is not `status = 'closed'`. Closed is the end of an account's life and keeps
--- its activations as history; suspended is a reversible stop that an administrator applies
--- when a credential is suspected. Different acts, different repairs.
-ALTER TABLE account ADD COLUMN IF NOT EXISTS suspended_at timestamptz;
-ALTER TABLE account ADD COLUMN IF NOT EXISTS suspension_reason text;
-
--- A callsign decision is attributed: who decided, when, and why. "Verified" on its own is
--- an assertion with no author, and the first support dispute needs the author.
-ALTER TABLE callsign ADD COLUMN IF NOT EXISTS decided_by uuid REFERENCES account (id) ON DELETE SET NULL;
-ALTER TABLE callsign ADD COLUMN IF NOT EXISTS decided_at timestamptz;
-ALTER TABLE callsign ADD COLUMN IF NOT EXISTS decision_note text;
-
--- Evidence carries the same attribution, because a callsign normally has more than one
--- piece and the reviewer accepted or rejected them individually.
-ALTER TABLE callsign_evidence ADD COLUMN IF NOT EXISTS decided_by uuid REFERENCES account (id) ON DELETE SET NULL;
-ALTER TABLE callsign_evidence ADD COLUMN IF NOT EXISTS decided_at timestamptz;
-
--- A published draft is finished: it has become an immutable `programme_policy_version`,
--- and publishing it twice would produce two versions of one decision.
-ALTER TABLE programme_policy_draft ADD COLUMN IF NOT EXISTS published_at timestamptz;
-
--- A published policy version is immutable, and the guarantee is here rather than in the
--- absence of an update route: an award cites the rules it was evaluated under, and a
--- `psql` session or a future endpoint that edited them in place would silently rewrite the
--- basis of a certificate somebody holds. Superseding is a new version; there is no other
--- way.
-CREATE OR REPLACE FUNCTION programme_policy_version_immutable() RETURNS trigger AS $$
-BEGIN
-    RAISE EXCEPTION
-        'programme_policy_version is immutable: publish a new version instead of editing %',
-        OLD.id
-        USING ERRCODE = 'restrict_violation';
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS programme_policy_version_no_update ON programme_policy_version;
-CREATE TRIGGER programme_policy_version_no_update
-    BEFORE UPDATE OR DELETE ON programme_policy_version
-    FOR EACH ROW EXECUTE FUNCTION programme_policy_version_immutable();
-
--- Why an account was closed, kept with the closed account. `status = 'closed'` says what
--- happened; this says why, which is what a later appeal asks.
-ALTER TABLE account ADD COLUMN IF NOT EXISTS closure_reason text;
-
 -- When this session last proved, with a password and a second factor, that the person
 -- holding it is the person who signed in. Freshness is bound to the session rather than to
 -- the token: a stolen access token cannot manufacture it.
@@ -567,3 +514,60 @@ CREATE TABLE IF NOT EXISTS email_suppression (
 );
 
 CREATE INDEX IF NOT EXISTS email_suppression_active ON email_suppression (email) WHERE released_at IS NULL;
+
+
+-- ───────────────────────────────────────────────────────────────────────────────
+-- Additive changes
+--
+-- At the **end** of the file, on purpose. `CREATE TABLE IF NOT EXISTS` is idempotent on a
+-- fresh database and a no-op on an existing one, so a column added to a CREATE statement
+-- never reaches a database that already has the table — these statements are the way to add
+-- one. They must come after every table they alter: an `ALTER TABLE programme_policy_draft`
+-- placed next to the call-sign changes failed on a fresh database, because that table is
+-- created further down. Found in CI, which builds a database from nothing on every run.
+-- ───────────────────────────────────────────────────────────────────────────────
+
+-- Suspension is not `status = 'closed'`. Closed is the end of an account's life and keeps
+-- its activations as history; suspended is a reversible stop that an administrator applies
+-- when a credential is suspected. Different acts, different repairs.
+ALTER TABLE account ADD COLUMN IF NOT EXISTS suspended_at timestamptz;
+ALTER TABLE account ADD COLUMN IF NOT EXISTS suspension_reason text;
+
+-- A callsign decision is attributed: who decided, when, and why. "Verified" on its own is
+-- an assertion with no author, and the first support dispute needs the author.
+ALTER TABLE callsign ADD COLUMN IF NOT EXISTS decided_by uuid REFERENCES account (id) ON DELETE SET NULL;
+ALTER TABLE callsign ADD COLUMN IF NOT EXISTS decided_at timestamptz;
+ALTER TABLE callsign ADD COLUMN IF NOT EXISTS decision_note text;
+
+-- Evidence carries the same attribution, because a callsign normally has more than one
+-- piece and the reviewer accepted or rejected them individually.
+ALTER TABLE callsign_evidence ADD COLUMN IF NOT EXISTS decided_by uuid REFERENCES account (id) ON DELETE SET NULL;
+ALTER TABLE callsign_evidence ADD COLUMN IF NOT EXISTS decided_at timestamptz;
+
+-- A published draft is finished: it has become an immutable `programme_policy_version`,
+-- and publishing it twice would produce two versions of one decision.
+ALTER TABLE programme_policy_draft ADD COLUMN IF NOT EXISTS published_at timestamptz;
+
+-- A published policy version is immutable, and the guarantee is here rather than in the
+-- absence of an update route: an award cites the rules it was evaluated under, and a
+-- `psql` session or a future endpoint that edited them in place would silently rewrite the
+-- basis of a certificate somebody holds. Superseding is a new version; there is no other
+-- way.
+CREATE OR REPLACE FUNCTION programme_policy_version_immutable() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION
+        'programme_policy_version is immutable: publish a new version instead of editing %',
+        OLD.id
+        USING ERRCODE = 'restrict_violation';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS programme_policy_version_no_update ON programme_policy_version;
+CREATE TRIGGER programme_policy_version_no_update
+    BEFORE UPDATE OR DELETE ON programme_policy_version
+    FOR EACH ROW EXECUTE FUNCTION programme_policy_version_immutable();
+
+-- Why an account was closed, kept with the closed account. `status = 'closed'` says what
+-- happened; this says why, which is what a later appeal asks.
+ALTER TABLE account ADD COLUMN IF NOT EXISTS closure_reason text;
+

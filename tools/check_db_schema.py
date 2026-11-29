@@ -17,6 +17,10 @@ Two modes:
                conventions require and the trigger in 020_updated_at.sql depends on
   ownership    no table appears in two databases' baselines — the one rule the whole
                design rests on (ADR-0001)
+  order        every `ALTER TABLE <t>` comes after `CREATE TABLE <t>`, because a fresh
+               database applies the file top to bottom and an ALTER cannot run before its
+               table exists. Additive changes live at the end of the baseline for exactly
+               this reason, and this check is what makes that a rule rather than a habit.
 
 `--apply` is the integration check: it creates three databases, applies each one's
 migrations in order, applies them a second time, and asserts the second pass changes
@@ -99,6 +103,13 @@ def document_sections() -> dict[str, list[str]]:
     return sections
 
 
+# `CREATE TABLE [IF NOT EXISTS] <name>` and `ALTER TABLE [IF EXISTS] [ONLY] <name>`.
+SQL_CREATE = re.compile(r"^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_.]*)", re.IGNORECASE)
+SQL_ALTER = re.compile(
+    r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([a-z_][a-z0-9_.]*)", re.IGNORECASE
+)
+
+
 def sql_tables(path: Path, schema: str | None = None) -> set[str]:
     """Table names created by a SQL file, restricted to one schema when given."""
     text = path.read_text(encoding="utf-8")
@@ -146,10 +157,45 @@ def baseline_for(directory: str) -> Path:
     return path
 
 
+def check_alter_order(baseline: Path) -> list[str]:
+    """Every `ALTER TABLE` must appear after the `CREATE TABLE` it changes.
+
+    A fresh database applies the file from the top, so an `ALTER TABLE` placed next to a
+    related change but above the table's own `CREATE` fails on a first run and passes on
+    every run after — the worst kind of schema bug, and one CI caught because it builds a
+    database from nothing.
+    """
+    problems: list[str] = []
+    created: set[str] = set()
+    text = baseline.read_text(encoding="utf-8")
+
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        create_change = SQL_CREATE.search(stripped)
+        if create_change:
+            created.add(create_change.group(1).lower())
+            continue
+        alter = SQL_ALTER.search(stripped)
+        if alter:
+            table = alter.group(1).lower()
+            if table not in created:
+                problems.append(
+                    f"{baseline.relative_to(REPO_ROOT)}:{number}: ALTER TABLE {table} comes "
+                    f"before any CREATE TABLE {table}; a fresh database would fail here"
+                )
+    return problems
+
+
 def check() -> list[str]:
     problems: list[str] = []
     if not DOC.exists():
         return [f"{DOC.relative_to(REPO_ROOT)} does not exist"]
+
+    # The ordering rule, for every baseline, before the document checks: a file that cannot
+    # be applied from nothing fails a fresh database, and the document cannot describe a
+    # database that does not build.
+    for baseline in sorted(DB_ROOT.glob("*/0*.sql")):
+        problems.extend(check_alter_order(baseline))
 
     sections = document_sections()
     shared_ops = DB_ROOT / "shared" / "000_ops_schema.sql"
