@@ -221,6 +221,30 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             core -> smtp "Sends account-welcome.v1"
         }
 
+        // A callsign claim is reviewed. The decision is attributed, and the reason is what
+        // the participant is told.
+        dynamic myota "CallsignReview" "Support reviews a callsign claim." {
+            administrator -> adminWeb "Opens the Participants section"
+            adminWeb -> gateway "GET /v1/admin/identity/participants/{id}"
+            gateway -> core "Reads the account, its callsigns and their evidence"
+            core -> coreDb "Reads account, callsign, callsign_evidence"
+            administrator -> adminWeb "Records a decision, with a reason"
+            adminWeb -> gateway "POST …/callsigns/{cid}/verify or /reject"
+            gateway -> core "Checks identity.participants.manage, updates the callsign and its evidence"
+            core -> coreDb "Writes lifecycle_status, decided_by, decided_at, decision_note"
+        }
+
+        // A programme becomes live. The event is the only way the services that accept
+        // submissions learn the programme's categories.
+        dynamic myota "ProgrammePublish" "An administrator publishes a programme and its policy." {
+            administrator -> adminWeb "Publishes the programme"
+            adminWeb -> gateway "POST /v1/admin/programmes/{id}/publish"
+            gateway -> core "Checks programmes.manage and freshness"
+            core -> coreDb "Sets status=active, writes the outbox event in the same transaction"
+            geodata -> core "Pulls core.programme.published.v1 on its next cycle"
+            activity -> core "Pulls core.programme.published.v1 on its next cycle"
+        }
+
         // An administrator signs in. The password buys a challenge; only a second
         // factor buys a session, and the gateway refuses the session's audience on any
         // route that did not issue it.

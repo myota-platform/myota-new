@@ -33,8 +33,7 @@
 //! decision drop it; the outbox is what makes that possible without a message broker
 //! (ADR-0004).
 
-use chrono::{DateTime, SecondsFormat, Utc};
-use myota_ops::Event as OutboxEvent;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::json;
 use sqlx::PgPool;
@@ -576,35 +575,17 @@ async fn publish_role_change(
     .fetch_all(&mut **transaction)
     .await?;
 
-    let event_id = Uuid::new_v4();
-    let envelope = json!({
-        "specversion": "1.0",
-        "id": event_id,
-        "source": "/core",
-        "type": "core.role.changed.v1",
-        "subject": format!("account:{account_id}"),
-        "time": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-        "datacontenttype": "application/json",
-        "data": {
+    crate::outbox::enqueue(
+        transaction,
+        "core.role.changed.v1",
+        &format!("account:{account_id}"),
+        json!({
             "accountId": account_id,
             "change": change,
             "roleCode": role_code,
             "programmeId": programme_id,
             "sessionIds": session_ids,
-        },
-    });
-
-    // `&mut *transaction` reborrows the transaction as a connection; the extra `*` the
-    // compiler allows is what clippy objects to, and it is right.
-    myota_ops::enqueue(
-        &mut *transaction,
-        &OutboxEvent {
-            id: event_id,
-            event_type: "core.role.changed.v1".to_string(),
-            subject: format!("account:{account_id}"),
-            payload: envelope,
-            time: Some(Utc::now()),
-        },
+        }),
     )
     .await
     .map_err(|error| AuthorityError::Outbox(error.to_string()))?;

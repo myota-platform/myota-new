@@ -88,6 +88,26 @@ pub mod event {
     pub const ACCOUNT_SUSPENDED: &str = "authority.account_suspended";
     /// An account was brought back from suspension.
     pub const ACCOUNT_REACTIVATED: &str = "authority.account_reactivated";
+    /// A callsign's evidence was accepted.
+    pub const CALLSIGN_VERIFIED: &str = "identity.callsign_verified";
+    /// A callsign's evidence was rejected.
+    pub const CALLSIGN_REJECTED: &str = "identity.callsign_rejected";
+    /// A participant account was closed.
+    pub const PARTICIPANT_CLOSED: &str = "authority.participant_closed";
+    /// A closed participant account was reopened.
+    pub const PARTICIPANT_REOPENED: &str = "authority.participant_reopened";
+    /// A verification email was queued again.
+    pub const VERIFICATION_RESENT: &str = "identity.verification_resent";
+    /// A programme was created.
+    pub const PROGRAMME_CREATED: &str = "programmes.programme_created";
+    /// A policy draft was rejected.
+    pub const POLICY_REJECTED: &str = "programmes.policy_rejected";
+    /// A programme was published.
+    pub const PROGRAMME_PUBLISHED: &str = "programmes.programme_published";
+    /// A programme was archived.
+    pub const PROGRAMME_ARCHIVED: &str = "programmes.programme_archived";
+    /// A policy draft was published as an immutable version.
+    pub const POLICY_PUBLISHED: &str = "programmes.policy_published";
     /// A session was revoked by someone other than its owner.
     pub const SESSION_REVOKED_BY_ADMIN: &str = "authority.session_revoked";
     /// A role grant was refused because the actor did not hold one of its scopes.

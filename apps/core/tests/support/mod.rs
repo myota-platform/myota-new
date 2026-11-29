@@ -267,6 +267,61 @@ impl Harness {
         assert_eq!(status, StatusCode::OK, "re-authentication: {body}");
     }
 
+    /// Creates a participant account that no administrator role touches.
+    ///
+    /// Shares `account()` with the rest of the harness; the distinguishing fact is the
+    /// absence of a grant, which is what the two identity lists split on.
+    pub async fn participant(&self, email: &str) -> Uuid {
+        self.account(email, "a-participant-passphrase", false, false)
+            .await
+    }
+
+    /// Attaches a callsign claim to an account.
+    pub async fn add_callsign(&self, account_id: Uuid, value: &str, status: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO callsign (id, account_id, value, lifecycle_status, verified_at)
+             VALUES ($1, $2, $3, $4, CASE WHEN $4 = 'VERIFIED' THEN now() END)",
+        )
+        .bind(id)
+        .bind(account_id)
+        .bind(value)
+        .bind(status)
+        .execute(&self.pool)
+        .await
+        .expect("inserting a callsign");
+        id
+    }
+
+    /// Attaches a piece of evidence to a callsign.
+    pub async fn add_evidence(&self, callsign_id: Uuid, evidence_type: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO callsign_evidence (id, callsign_id, evidence_type, source, status, metadata)
+             VALUES ($1, $2, $3, 'test fixture', 'pending', '{\"objectKey\":\"evidence/test.pdf\"}'::jsonb)",
+        )
+        .bind(id)
+        .bind(callsign_id)
+        .bind(evidence_type)
+        .execute(&self.pool)
+        .await
+        .expect("inserting evidence");
+        id
+    }
+
+    /// Makes a callsign the account's primary one.
+    pub async fn set_primary_callsign(&self, account_id: Uuid, callsign_id: Uuid) {
+        sqlx::query(
+            "INSERT INTO account_primary_callsign (account_id, callsign_id) VALUES ($1, $2)
+             ON CONFLICT (account_id) DO UPDATE SET callsign_id = EXCLUDED.callsign_id, updated_at = now()",
+        )
+        .bind(account_id)
+        .bind(callsign_id)
+        .execute(&self.pool)
+        .await
+        .expect("setting the primary callsign");
+    }
+
     /// Grants a role directly, bypassing the subset rule.
     ///
     /// Setup, not behaviour: a test that needs an actor holding a role should not have to

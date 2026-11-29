@@ -579,6 +579,38 @@ The console has **two** account-management areas, because they fail differently:
 
 See [docs/architecture/auth-model.md](docs/architecture/auth-model.md).
 
+### The two identity surfaces are disjoint, and only one grants authority
+
+`/v1/admin/identity/admins/**` and `/v1/admin/identity/participants/**` describe two
+populations that cannot overlap: an **administrator** is an account holding an open grant
+that carries at least one scope; a **participant** holds none. An account appears in exactly
+one of the two lists, so an operator never has to work out which page is authoritative.
+
+**The participants surface has no role-grant route at all** — no
+`/participants/{id}/roles`, by construction rather than by refusal. A route that existed and
+answered 403 would be one an operator could argue with, and one a later refactor could widen.
+`identity.participants.manage` therefore cannot confer authority; the Admins surface answers
+403 to it, which is the correct answer for a route that does exist.
+
+A callsign decision (verify or reject) **requires a reason**, and the reason is stored,
+attributed and shown to the next reviewer. A decision without one cannot be reviewed or
+explained to the participant. A rejection leaves the claim `UNVERIFIED`, so new evidence can
+reopen it; a verification is not overwritten by a repeat, because the first reviewer's
+justification is the record.
+
+### Publishing is where things become immutable
+
+`programme_policy_version` has a database trigger that refuses `UPDATE` and `DELETE`. Not a
+missing endpoint — the schema refuses it, so a `psql` session or a future handler cannot
+rewrite the rules an award was evaluated under. Superseding is a new draft that becomes a
+new version; publishing a draft twice is a 409.
+
+`programme` has one transition per state: `draft → active → archived`. Archiving is final
+(an archived programme cannot be edited, re-categorised or published again), emits
+`core.programme.archived.v1`, and removes it from the anonymous programme list — which is
+what "hidden from participant search" means, enforced by the query rather than by a caller
+remembering a filter.
+
 ### Destructive administrator actions require freshness
 
 A role grant, a role revocation, an MFA reset and a suspension all require proof, **within

@@ -23,6 +23,7 @@ pub mod bootstrap;
 pub mod config;
 pub mod db;
 pub mod http;
+pub mod outbox;
 pub mod password;
 pub mod problem;
 pub mod secretbox;

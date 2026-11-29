@@ -90,6 +90,8 @@ async fn attach_peer(mut request: Request, next: axum::middleware::Next) -> Resp
 
 mod authority;
 mod identity;
+mod participants;
+mod programmes;
 
 /// Builds the router.
 pub fn router(state: AppState) -> Router {
@@ -115,6 +117,10 @@ pub fn router(state: AppState) -> Router {
         .merge(authority::routes())
         // The admins section: list, read, MFA reset, suspension, sessions.
         .merge(identity::routes())
+        // The participants section: support at volume, and no role-grant route at all.
+        .merge(participants::routes())
+        // Programmes: categories, content, and an immutable published policy.
+        .merge(programmes::routes())
         .route("/v1/admin/auth/reauth", post(reauthenticate))
         // Every request body this service accepts is a few hundred bytes. The limit
         // is here rather than in the gateway because a service must not depend on a

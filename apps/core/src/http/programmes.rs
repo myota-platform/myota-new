@@ -1,0 +1,1669 @@
+//! The Programmes section: what a programme accepts, what it says, and the rules it is
+//! evaluated under.
+//!
+//! ## The one immutability that matters
+//!
+//! A published `programme_policy_version` is never edited. That is not enforced by the
+//! absence of an endpoint alone — a `psql` session or a future handler could still run an
+//! `UPDATE` — so the schema carries a trigger that raises on `UPDATE` or `DELETE`
+//! (`programme_policy_version_immutable`). An award cites the rules it was evaluated
+//! against; editing them in place would rewrite the basis of a certificate somebody
+//! already holds.
+//!
+//! Superseding is a new version. `policy-drafts` is how a new one is prepared, reviewed
+//! and then published into that table.
+//!
+//! ## Why publishing is a two-step state
+//!
+//! `draft → active → archived`, each a single transition with its own event. A programme
+//! that is `active` can be submitted against; `archived` refuses new work and keeps the
+//! old. There is no "unpublish": an archived programme that must work again is a new
+//! programme with a new slug, because an old activation still references this one.
+//!
+//! ## The public surface
+//!
+//! `/v1/programmes` is anonymous and lists only `active` programmes — which is exactly the
+//! "hides it from participant search" in the acceptance criterion. An administrator
+//! presenting a token that holds `programmes.manage` sees every status, which is what the
+//! console's filter uses.
+
+use axum::extract::{Path, Query, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::audit::{self, event};
+use crate::authority::Authority;
+use crate::http::{body_problem, principal_from, require_fresh, require_scope, AppState};
+use crate::outbox;
+use crate::problem::{Problem, ProblemType};
+
+/// The scope that permits defining programmes.
+pub const SCOPE_PROGRAMMES_MANAGE: &str = "programmes.manage";
+
+/// Builds the routes this module owns.
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        // ── administrator ─────────────────────────────────────────────────────
+        .route("/v1/admin/programmes", post(create_programme))
+        .route(
+            "/v1/admin/programmes/{programme_id}",
+            axum::routing::patch(update_programme),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/publish",
+            post(publish_programme),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/archive",
+            post(archive_programme),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/entity-types",
+            put(set_entity_types),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/content",
+            post(create_content),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/content/{content_id}/publish",
+            post(publish_content),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/policy-drafts",
+            get(list_policy_drafts).post(create_policy_draft),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/submit",
+            post(submit_policy_draft),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/approve",
+            post(approve_policy_draft),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/reject",
+            post(reject_policy_draft),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/publish",
+            post(publish_policy_draft),
+        )
+        // ── public ────────────────────────────────────────────────────────────
+        .route("/v1/programmes", get(list_public_programmes))
+        .route("/v1/programmes/{slug}", get(read_public_programme))
+        .route("/v1/programmes/{slug}/content", get(list_public_content))
+        .route(
+            "/v1/programmes/{slug}/content/{content_id}",
+            get(read_public_content),
+        )
+        .route("/v1/programmes/{slug}/policy", get(read_public_policy))
+}
+
+// ── shapes ────────────────────────────────────────────────────────────────────
+
+/// One accepted entity type.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntityTypeView {
+    /// Machine code, `^[a-z0-9_]+$`.
+    pub code: String,
+    /// What a person calls it.
+    pub label: String,
+    /// Which geometry types the category accepts.
+    pub geometry_policy: serde_json::Value,
+}
+
+/// A programme.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgrammeView {
+    /// The programme.
+    pub id: Uuid,
+    /// Its slug, which is what links use.
+    pub slug: String,
+    /// Its name.
+    pub name: String,
+    /// `draft`, `active` or `archived`.
+    pub status: String,
+    /// The category a submission defaults to.
+    pub default_entity_type: Option<String>,
+    /// Its categories.
+    pub entity_types: Vec<EntityTypeView>,
+    /// When it became active.
+    pub published_at: Option<DateTime<Utc>>,
+    /// When it stopped accepting new work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<DateTime<Utc>>,
+}
+
+/// A page of programmes.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgrammePage {
+    /// The page.
+    pub items: Vec<ProgrammeView>,
+    /// Where the next page starts.
+    pub next_cursor: Option<String>,
+}
+
+/// Published rules.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyVersionView {
+    /// The version row.
+    pub id: Uuid,
+    /// The programme.
+    pub programme_id: Uuid,
+    /// Its number, 1-based and increasing.
+    pub version: i32,
+    /// When it was published.
+    pub published_at: DateTime<Utc>,
+    /// The rules, as published.
+    pub rules: serde_json::Value,
+}
+
+/// A policy draft.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyDraftView {
+    /// The draft.
+    pub id: Uuid,
+    /// The version it will become, as things stand.
+    pub version: i32,
+    /// `draft`, `in_review`, `approved` or `rejected`.
+    pub status: String,
+    /// Who approved or rejected it.
+    pub reviewer_id: Option<Uuid>,
+    /// When it was created.
+    pub created_at: DateTime<Utc>,
+    /// When it was decided.
+    pub decided_at: Option<DateTime<Utc>>,
+    /// When it was published, which happens once.
+    pub published_at: Option<DateTime<Utc>>,
+    /// The rules it carries.
+    pub rules: serde_json::Value,
+}
+
+/// A page of drafts.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyDraftPage {
+    /// The page.
+    pub items: Vec<PolicyDraftView>,
+    /// Where the next page starts.
+    pub next_cursor: Option<String>,
+}
+
+/// Programme content, as an administrator sees it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentView {
+    /// The row.
+    pub id: Uuid,
+    /// `rules`, `about` or `faq`.
+    pub kind: String,
+    /// Language tag.
+    pub locale: String,
+    /// `draft` or `published`.
+    pub status: String,
+    /// When it was published.
+    pub published_at: Option<DateTime<Utc>>,
+    /// The body.
+    pub body_markdown: String,
+}
+
+// ── request bodies ────────────────────────────────────────────────────────────
+
+/// `POST /v1/admin/programmes`
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateProgramme {
+    slug: String,
+    name: String,
+    default_entity_type: String,
+    entity_types: Vec<EntityTypeInput>,
+}
+
+/// One entity type in a request.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EntityTypeInput {
+    code: String,
+    label: String,
+    #[serde(default)]
+    geometry_policy: Option<serde_json::Value>,
+}
+
+/// `PATCH /v1/admin/programmes/{id}`
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgramme {
+    name: Option<String>,
+    default_entity_type: Option<String>,
+}
+
+/// `PUT /v1/admin/programmes/{id}/entity-types`
+#[derive(Debug, Deserialize)]
+struct EntityTypeSet {
+    #[serde(rename = "entityTypes")]
+    entity_types: Vec<EntityTypeInput>,
+}
+
+/// `POST /v1/admin/programmes/{id}/content`
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateContent {
+    kind: String,
+    locale: String,
+    body_markdown: String,
+}
+
+/// `POST /v1/admin/programmes/{id}/policy-drafts`
+#[derive(Debug, Deserialize)]
+struct CreatePolicyDraft {
+    rules: serde_json::Value,
+}
+
+/// `{"reason": "..."}`, the body of a policy rejection.
+#[derive(Debug, Deserialize)]
+struct PolicyRejection {
+    reason: Option<String>,
+}
+
+// ── validation ────────────────────────────────────────────────────────────────
+
+/// Slug: lowercase words joined by single hyphens, per the contract's pattern.
+fn valid_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 80
+        && slug.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
+}
+
+/// Category code: lowercase letters, digits and underscores.
+fn valid_category_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 64
+        && code
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Validates an entity-type set, returning the failure as a sentence a caller can act on.
+fn validate_entity_types(input: &[EntityTypeInput]) -> Result<(), String> {
+    if input.is_empty() {
+        return Err("A programme needs at least one entity type.".into());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for entity_type in input {
+        if !valid_category_code(&entity_type.code) {
+            return Err(format!(
+                "{:?} is not a valid category code: lowercase letters, digits and underscores.",
+                entity_type.code
+            ));
+        }
+        if !seen.insert(entity_type.code.clone()) {
+            return Err(format!("{:?} is listed twice.", entity_type.code));
+        }
+        if entity_type.label.trim().is_empty() {
+            return Err(format!("{} has no label.", entity_type.code));
+        }
+        if let Some(policy) = &entity_type.geometry_policy {
+            let allowed = policy.get("allowed").and_then(|value| value.as_array());
+            let Some(allowed) = allowed else {
+                return Err(format!(
+                    "{}: geometryPolicy must be an object with an `allowed` array.",
+                    entity_type.code
+                ));
+            };
+            if allowed.is_empty() {
+                return Err(format!(
+                    "{}: geometryPolicy.allowed is empty.",
+                    entity_type.code
+                ));
+            }
+            for geometry in allowed {
+                let Some(value) = geometry.as_str() else {
+                    return Err(format!(
+                        "{}: geometryPolicy.allowed must hold strings.",
+                        entity_type.code
+                    ));
+                };
+                if !matches!(
+                    value,
+                    "Point"
+                        | "LineString"
+                        | "Polygon"
+                        | "MultiPoint"
+                        | "MultiLineString"
+                        | "MultiPolygon"
+                ) {
+                    return Err(format!(
+                        "{value:?} is not a geometry type this system stores."
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// ── administrator handlers ────────────────────────────────────────────────────
+
+/// `POST /v1/admin/programmes`
+async fn create_programme(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    body: Result<Json<CreateProgramme>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let Json(body) = body.map_err(body_problem)?;
+    if !valid_slug(&body.slug) {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "The slug must be lowercase words joined by single hyphens, e.g. `summits-on-the-air`.",
+        ));
+    }
+    let name = body.name.trim();
+    if name.chars().count() < 2 || name.chars().count() > 120 {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "The name must be between 2 and 120 characters.",
+        ));
+    }
+    validate_entity_types(&body.entity_types).map_err(validation)?;
+    if !body
+        .entity_types
+        .iter()
+        .any(|entity_type| entity_type.code == body.default_entity_type)
+    {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "defaultEntityType must be one of the entityTypes.",
+        ));
+    }
+
+    let existing: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM programme WHERE slug = $1)")
+            .bind(&body.slug)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(internal)?;
+    if existing {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "A programme with that slug already exists.",
+        ));
+    }
+
+    let programme_id = Uuid::new_v4();
+    let mut transaction = state.pool.begin().await.map_err(internal)?;
+
+    sqlx::query(
+        "INSERT INTO programme (id, slug, name, status, default_entity_type)
+         VALUES ($1, $2, $3, 'draft', $4)",
+    )
+    .bind(programme_id)
+    .bind(&body.slug)
+    .bind(name)
+    .bind(&body.default_entity_type)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal)?;
+
+    insert_entity_types(&mut transaction, programme_id, &body.entity_types).await?;
+
+    transaction.commit().await.map_err(internal)?;
+
+    audit::record(
+        &state.pool,
+        Some(principal.account_id),
+        event::PROGRAMME_CREATED,
+        serde_json::json!({
+            "actorId": principal.account_id,
+            "programmeId": programme_id,
+            "slug": body.slug,
+        }),
+    )
+    .await;
+
+    let programme = load_programme(&state.pool, programme_id).await?;
+    Ok((axum::http::StatusCode::CREATED, Json(programme)).into_response())
+}
+
+/// `PATCH /v1/admin/programmes/{programmeId}`
+async fn update_programme(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+    body: Result<Json<UpdateProgramme>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let current = load_programme(&state.pool, programme_id).await?;
+    if current.status == "archived" {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "An archived programme cannot be edited. Its activations cite the programme as it was.",
+        ));
+    }
+
+    let Json(body) = body.map_err(body_problem)?;
+    if let Some(name) = &body.name {
+        let name = name.trim();
+        if name.chars().count() < 2 || name.chars().count() > 120 {
+            return Err(Problem::new(
+                ProblemType::ValidationFailed,
+                "The name must be between 2 and 120 characters.",
+            ));
+        }
+    }
+    if let Some(default_entity_type) = &body.default_entity_type {
+        if !current
+            .entity_types
+            .iter()
+            .any(|entity_type| &entity_type.code == default_entity_type)
+        {
+            return Err(Problem::new(
+                ProblemType::ValidationFailed,
+                "defaultEntityType must be one of the programme's entity types.",
+            ));
+        }
+    }
+
+    sqlx::query(
+        "UPDATE programme
+            SET name = COALESCE($2, name),
+                default_entity_type = COALESCE($3, default_entity_type),
+                updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(programme_id)
+    .bind(body.name.as_deref().map(str::trim))
+    .bind(body.default_entity_type.as_deref())
+    .execute(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    Ok(Json(load_programme(&state.pool, programme_id).await?).into_response())
+}
+
+/// `POST /v1/admin/programmes/{programmeId}/publish`
+///
+/// `draft → active`, and the event that lets `geodata` and `activity` accept submissions.
+async fn publish_programme(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+    // Publishing changes what the outside world may submit against; a stale session should
+    // not be able to do it.
+    require_fresh(&state, &principal).await?;
+
+    let programme = load_programme(&state.pool, programme_id).await?;
+    if programme.status == "active" {
+        return Ok(Json(programme).into_response());
+    }
+    if programme.status == "archived" {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "An archived programme cannot be published again; it has already been live.",
+        ));
+    }
+    if programme.entity_types.is_empty() {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "A programme needs at least one entity type before it can be published.",
+        ));
+    }
+
+    let mut transaction = state.pool.begin().await.map_err(internal)?;
+
+    sqlx::query(
+        "UPDATE programme SET status = 'active', published_at = now(), updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(programme_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal)?;
+
+    outbox::enqueue(
+        &mut transaction,
+        "core.programme.published.v1",
+        &format!("programme:{programme_id}"),
+        serde_json::json!({
+            "programmeId": programme_id,
+            "slug": programme.slug,
+            "name": programme.name,
+            "entityTypeCodes": programme
+                .entity_types
+                .iter()
+                .map(|entity_type| entity_type.code.clone())
+                .collect::<Vec<_>>(),
+        }),
+    )
+    .await
+    .map_err(outbox_problem)?;
+
+    transaction.commit().await.map_err(internal)?;
+
+    audit::record(
+        &state.pool,
+        Some(principal.account_id),
+        event::PROGRAMME_PUBLISHED,
+        serde_json::json!({ "actorId": principal.account_id, "programmeId": programme_id }),
+    )
+    .await;
+
+    Ok(Json(load_programme(&state.pool, programme_id).await?).into_response())
+}
+
+/// `POST /v1/admin/programmes/{programmeId}/archive`
+async fn archive_programme(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+    require_fresh(&state, &principal).await?;
+
+    let programme = load_programme(&state.pool, programme_id).await?;
+    if programme.status == "archived" {
+        return Ok(Json(programme).into_response());
+    }
+
+    let mut transaction = state.pool.begin().await.map_err(internal)?;
+
+    let archived_at: DateTime<Utc> = sqlx::query_scalar(
+        "UPDATE programme SET status = 'archived', archived_at = now(), updated_at = now()
+          WHERE id = $1
+      RETURNING archived_at",
+    )
+    .bind(programme_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(internal)?;
+
+    outbox::enqueue(
+        &mut transaction,
+        "core.programme.archived.v1",
+        &format!("programme:{programme_id}"),
+        serde_json::json!({
+            "programmeId": programme_id,
+            "slug": programme.slug,
+            "archivedAt": archived_at,
+        }),
+    )
+    .await
+    .map_err(outbox_problem)?;
+
+    transaction.commit().await.map_err(internal)?;
+
+    audit::record(
+        &state.pool,
+        Some(principal.account_id),
+        event::PROGRAMME_ARCHIVED,
+        serde_json::json!({ "actorId": principal.account_id, "programmeId": programme_id }),
+    )
+    .await;
+
+    Ok(Json(load_programme(&state.pool, programme_id).await?).into_response())
+}
+
+/// `PUT /v1/admin/programmes/{programmeId}/entity-types`
+///
+/// Replaces the set. A type that is in use by a submitted entity cannot be removed —
+/// `geodata` holds the entities, so the check is here on the count of *declared* types
+/// only: the programme must keep at least one, and the default must remain present.
+async fn set_entity_types(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+    body: Result<Json<EntityTypeSet>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let programme = load_programme(&state.pool, programme_id).await?;
+    if programme.status == "archived" {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "An archived programme's categories are history; they cannot change.",
+        ));
+    }
+
+    let Json(body) = body.map_err(body_problem)?;
+    validate_entity_types(&body.entity_types).map_err(validation)?;
+
+    // The default category must survive the replacement, or the programme has a default it
+    // no longer accepts.
+    if let Some(default) = &programme.default_entity_type {
+        if !body
+            .entity_types
+            .iter()
+            .any(|entity_type| &entity_type.code == default)
+        {
+            return Err(Problem::new(
+                ProblemType::Conflict,
+                format!(
+                    "{default} is the default entity type; change the default before removing it."
+                ),
+            ));
+        }
+    }
+
+    let mut transaction = state.pool.begin().await.map_err(internal)?;
+    sqlx::query("DELETE FROM programme_entity_type WHERE programme_id = $1")
+        .bind(programme_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(internal)?;
+    insert_entity_types(&mut transaction, programme_id, &body.entity_types).await?;
+    transaction.commit().await.map_err(internal)?;
+
+    Ok(Json(load_programme(&state.pool, programme_id).await?).into_response())
+}
+
+/// `POST /v1/admin/programmes/{programmeId}/content`
+async fn create_content(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+    body: Result<Json<CreateContent>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let payload = body.map_err(body_problem)?.0;
+    let _ = load_programme(&state.pool, programme_id).await?;
+
+    if !matches!(payload.kind.as_str(), "rules" | "about" | "faq") {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "kind must be one of `rules`, `about` or `faq`.",
+        ));
+    }
+    if payload.locale.trim().is_empty() || payload.locale.len() > 16 {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "locale must be a short language tag such as `en`.",
+        ));
+    }
+    if payload.body_markdown.len() > 200_000 {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "bodyMarkdown is longer than 200000 characters.",
+        ));
+    }
+
+    let content_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO programme_content (id, programme_id, kind, locale, body_markdown, status)
+         VALUES ($1, $2, $3, $4, $5, 'draft')",
+    )
+    .bind(content_id)
+    .bind(programme_id)
+    .bind(&payload.kind)
+    .bind(payload.locale.trim())
+    .bind(&payload.body_markdown)
+    .execute(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(load_content(&state.pool, content_id).await?),
+    )
+        .into_response())
+}
+
+/// `POST /v1/admin/programmes/{programmeId}/content/{contentId}/publish`
+///
+/// Publishing supersedes the previous live document of the same kind and locale, because
+/// `programme_content_live` allows exactly one.
+async fn publish_content(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((programme_id, content_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let (kind, locale, status): (String, String, String) = sqlx::query_as(
+        "SELECT kind, locale, status FROM programme_content WHERE id = $1 AND programme_id = $2",
+    )
+    .bind(content_id)
+    .bind(programme_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| {
+        Problem::new(
+            ProblemType::NotFound,
+            "No content with that id on that programme.",
+        )
+    })?;
+
+    if status == "published" {
+        return Ok(Json(load_content(&state.pool, content_id).await?).into_response());
+    }
+
+    let mut transaction = state.pool.begin().await.map_err(internal)?;
+    sqlx::query(
+        "UPDATE programme_content SET status = 'draft', updated_at = now()
+          WHERE programme_id = $1 AND kind = $2 AND locale = $3 AND status = 'published'",
+    )
+    .bind(programme_id)
+    .bind(&kind)
+    .bind(&locale)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal)?;
+    sqlx::query(
+        "UPDATE programme_content
+            SET status = 'published', published_at = now(), updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(content_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal)?;
+    transaction.commit().await.map_err(internal)?;
+
+    Ok(Json(load_content(&state.pool, content_id).await?).into_response())
+}
+
+/// `GET /v1/admin/programmes/{programmeId}/policy-drafts`
+async fn list_policy_drafts(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+    Query(query): Query<PageQuery>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let before = query
+        .cursor
+        .as_deref()
+        .and_then(|value| value.parse::<i64>().ok());
+
+    let rows = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            i32,
+            String,
+            Option<Uuid>,
+            DateTime<Utc>,
+            Option<DateTime<Utc>>,
+            Option<DateTime<Utc>>,
+            serde_json::Value,
+            i64,
+        ),
+    >(
+        "SELECT id, version, status, reviewer_id, created_at, decided_at, published_at, rules, seq
+           FROM (
+                 SELECT d.*, row_number() OVER (ORDER BY created_at DESC, id) AS seq
+                   FROM programme_policy_draft d
+                  WHERE d.programme_id = $1
+                ) ranked
+          WHERE ($2::bigint IS NULL OR seq > $2)
+          ORDER BY seq
+          LIMIT $3",
+    )
+    .bind(programme_id)
+    .bind(before)
+    .bind(limit + 1)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    let mut items: Vec<PolicyDraftView> = rows
+        .iter()
+        .map(
+            |(id, version, status, reviewer_id, created_at, decided_at, published_at, rules, _)| {
+                PolicyDraftView {
+                    id: *id,
+                    version: *version,
+                    status: status.clone(),
+                    reviewer_id: *reviewer_id,
+                    created_at: *created_at,
+                    decided_at: *decided_at,
+                    published_at: *published_at,
+                    rules: rules.clone(),
+                }
+            },
+        )
+        .collect();
+
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        rows.get(limit as usize - 1).map(|row| row.8.to_string())
+    } else {
+        None
+    };
+
+    Ok(Json(PolicyDraftPage { items, next_cursor }).into_response())
+}
+
+/// `POST /v1/admin/programmes/{programmeId}/policy-drafts`
+async fn create_policy_draft(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+    body: Result<Json<CreatePolicyDraft>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let programme = load_programme(&state.pool, programme_id).await?;
+    if programme.status == "archived" {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "An archived programme's policy is fixed; it is what its awards were evaluated under.",
+        ));
+    }
+
+    let Json(payload) = body.map_err(body_problem)?;
+    if !payload.rules.is_object() {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "rules must be a JSON object.",
+        ));
+    }
+
+    let draft_id = Uuid::new_v4();
+    let version: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(max(version), 0) + 1 FROM programme_policy_version WHERE programme_id = $1",
+    )
+    .bind(programme_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    sqlx::query(
+        "INSERT INTO programme_policy_draft (id, programme_id, version, rules, status)
+         VALUES ($1, $2, $3, $4, 'draft')",
+    )
+    .bind(draft_id)
+    .bind(programme_id)
+    .bind(version)
+    .bind(&payload.rules)
+    .execute(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(load_draft(&state.pool, programme_id, draft_id).await?),
+    )
+        .into_response())
+}
+
+/// `POST …/policy-drafts/{draftId}/submit`
+async fn submit_policy_draft(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((programme_id, draft_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Problem> {
+    transition_draft(
+        state,
+        peer,
+        headers,
+        programme_id,
+        draft_id,
+        DraftTransition::Submit,
+    )
+    .await
+}
+
+/// `POST …/policy-drafts/{draftId}/approve`
+async fn approve_policy_draft(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((programme_id, draft_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Problem> {
+    transition_draft(
+        state,
+        peer,
+        headers,
+        programme_id,
+        draft_id,
+        DraftTransition::Approve,
+    )
+    .await
+}
+
+/// `POST …/policy-drafts/{draftId}/reject`
+async fn reject_policy_draft(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((programme_id, draft_id)): Path<(Uuid, Uuid)>,
+    body: Result<Json<PolicyRejection>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let reason = body
+        .map_err(body_problem)?
+        .0
+        .reason
+        .map(|reason| reason.trim().to_string())
+        .filter(|reason| !reason.is_empty());
+    transition_draft(
+        state,
+        peer,
+        headers,
+        programme_id,
+        draft_id,
+        DraftTransition::Reject(reason),
+    )
+    .await
+}
+
+/// `POST …/policy-drafts/{draftId}/publish`
+///
+/// Copies the approved rules into an immutable `programme_policy_version`. From here the
+/// rules can only be superseded, never edited.
+async fn publish_policy_draft(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((programme_id, draft_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+    require_fresh(&state, &principal).await?;
+
+    let draft = load_draft(&state.pool, programme_id, draft_id).await?;
+    if draft.published_at.is_some() {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "That draft has already been published. A new draft supersedes it.",
+        ));
+    }
+    if draft.status != "approved" {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            format!(
+                "Only an approved draft can be published; this one is {}.",
+                draft.status
+            ),
+        ));
+    }
+
+    let version_id = Uuid::new_v4();
+    let mut transaction = state.pool.begin().await.map_err(internal)?;
+
+    // The version number is taken at publication, not from the draft: two drafts created
+    // against the same published version both say "next", and only one of them gets to be.
+    let version: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(max(version), 0) + 1 FROM programme_policy_version WHERE programme_id = $1",
+    )
+    .bind(programme_id)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(internal)?;
+
+    let published_at: DateTime<Utc> = sqlx::query_scalar(
+        "INSERT INTO programme_policy_version (id, programme_id, version, rules)
+         VALUES ($1, $2, $3, $4)
+      RETURNING published_at",
+    )
+    .bind(version_id)
+    .bind(programme_id)
+    .bind(version)
+    .bind(&draft.rules)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(internal)?;
+
+    sqlx::query(
+        "UPDATE programme_policy_draft SET published_at = now(), updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(draft_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(internal)?;
+
+    transaction.commit().await.map_err(internal)?;
+
+    audit::record(
+        &state.pool,
+        Some(principal.account_id),
+        event::POLICY_PUBLISHED,
+        serde_json::json!({
+            "actorId": principal.account_id,
+            "programmeId": programme_id,
+            "draftId": draft_id,
+            "versionId": version_id,
+            "version": version,
+        }),
+    )
+    .await;
+
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(PolicyVersionView {
+            id: version_id,
+            programme_id,
+            version,
+            published_at,
+            rules: draft.rules,
+        }),
+    )
+        .into_response())
+}
+
+/// Which transition a caller asked for.
+enum DraftTransition {
+    /// `draft → in_review`.
+    Submit,
+    /// `in_review → approved`.
+    Approve,
+    /// `in_review → rejected`, with a reason.
+    Reject(Option<String>),
+}
+
+/// The shared body of submit, approve and reject.
+async fn transition_draft(
+    state: AppState,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    programme_id: Uuid,
+    draft_id: Uuid,
+    transition: DraftTransition,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let draft = load_draft(&state.pool, programme_id, draft_id).await?;
+    if draft.published_at.is_some() {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "A published draft cannot change status.",
+        ));
+    }
+
+    let (required_from, new_status) = match &transition {
+        DraftTransition::Submit => ("draft", "in_review"),
+        DraftTransition::Approve => ("in_review", "approved"),
+        DraftTransition::Reject(_) => ("in_review", "rejected"),
+    };
+    if draft.status != required_from {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            format!(
+                "That draft is {}; this transition needs {required_from}.",
+                draft.status
+            ),
+        ));
+    }
+
+    // An approval or a rejection is a review decision, and a review decision is attributed.
+    let (reviewer, decided_at) = match &transition {
+        DraftTransition::Submit => (None, None),
+        _ => (Some(principal.account_id), Some(Utc::now())),
+    };
+
+    sqlx::query(
+        "UPDATE programme_policy_draft
+            SET status = $2,
+                reviewer_id = COALESCE($3, reviewer_id),
+                decided_at = COALESCE($4, decided_at),
+                updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(draft_id)
+    .bind(new_status)
+    .bind(reviewer)
+    .bind(decided_at)
+    .execute(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    if let DraftTransition::Reject(reason) = &transition {
+        audit::record(
+            &state.pool,
+            Some(principal.account_id),
+            event::POLICY_REJECTED,
+            serde_json::json!({
+                "actorId": principal.account_id,
+                "programmeId": programme_id,
+                "draftId": draft_id,
+                "reason": reason,
+            }),
+        )
+        .await;
+    }
+
+    Ok(Json(load_draft(&state.pool, programme_id, draft_id).await?).into_response())
+}
+
+// ── public handlers ───────────────────────────────────────────────────────────
+
+/// A page cursor for the programme lists.
+#[derive(Debug, Deserialize)]
+struct PageQuery {
+    cursor: Option<String>,
+    limit: Option<i64>,
+    /// `draft`, `active` or `archived` — honoured only for an administrator.
+    status: Option<String>,
+}
+
+/// `GET /v1/programmes`
+///
+/// Anonymous callers see `active` only; that is what "archived disappears from participant
+/// search" means, and it is enforced here rather than by the caller remembering a filter.
+/// An administrator holding `programmes.manage` may ask for any status.
+async fn list_public_programmes(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<PageQuery>,
+) -> Result<Response, Problem> {
+    let administrator = is_programme_administrator(&state, &headers, peer.0 .0.as_ref()).await;
+
+    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let after = query
+        .cursor
+        .as_deref()
+        .and_then(|value| value.parse::<i64>().ok());
+    let status = if administrator {
+        query
+            .status
+            .as_deref()
+            .filter(|value| matches!(*value, "draft" | "active" | "archived"))
+            .map(str::to_string)
+    } else {
+        Some("active".to_string())
+    };
+
+    let rows = sqlx::query_as::<_, (Uuid, String, String, String, Option<String>, Option<DateTime<Utc>>, Option<DateTime<Utc>>, i64)>(
+        "SELECT id, slug, name, status, default_entity_type, published_at, archived_at, seq
+           FROM (
+                 SELECT p.*, row_number() OVER (ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.slug) AS seq
+                   FROM programme p
+                  WHERE ($1::text IS NULL OR p.status = $1)
+                ) ranked
+          WHERE ($2::bigint IS NULL OR seq > $2)
+          ORDER BY seq
+          LIMIT $3",
+    )
+    .bind(&status)
+    .bind(after)
+    .bind(limit + 1)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    let mut items = Vec::with_capacity(rows.len());
+    for (id, slug, name, status, default_entity_type, published_at, archived_at, _) in rows {
+        items.push(ProgrammeView {
+            id,
+            slug,
+            name,
+            status,
+            default_entity_type,
+            entity_types: load_entity_types(&state.pool, id).await?,
+            published_at,
+            archived_at,
+        });
+    }
+
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        // The cursor is the row number of the last returned item; `items` no longer holds
+        // it after truncation, so it is read from the page size.
+        Some((after.unwrap_or(0) + limit).to_string())
+    } else {
+        None
+    };
+
+    let mut response = Json(ProgrammePage { items, next_cursor }).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("public, max-age=60"),
+    );
+    Ok(response)
+}
+
+/// `GET /v1/programmes/{slug}`
+async fn read_public_programme(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response, Problem> {
+    let administrator = is_programme_administrator(&state, &headers, peer.0 .0.as_ref()).await;
+    let programme = find_programme_by_slug(&state.pool, &slug, !administrator).await?;
+    Ok(Json(programme).into_response())
+}
+
+/// `GET /v1/programmes/{slug}/content`
+async fn list_public_content(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response, Problem> {
+    let administrator = is_programme_administrator(&state, &headers, peer.0 .0.as_ref()).await;
+    let programme = find_programme_by_slug(&state.pool, &slug, !administrator).await?;
+
+    let rows = sqlx::query_as::<_, (Uuid, String, String, String, Option<DateTime<Utc>>, String)>(
+        "SELECT id, kind, locale, status, published_at, body_markdown
+           FROM programme_content
+          WHERE programme_id = $1 AND ($2 OR status = 'published')
+          ORDER BY kind, locale",
+    )
+    .bind(programme.id)
+    .bind(administrator)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    let items: Vec<ContentView> = rows
+        .into_iter()
+        .map(
+            |(id, kind, locale, status, published_at, body_markdown)| ContentView {
+                id,
+                kind,
+                locale,
+                status,
+                published_at,
+                body_markdown,
+            },
+        )
+        .collect();
+
+    Ok(Json(serde_json::json!({ "items": items })).into_response())
+}
+
+/// `GET /v1/programmes/{slug}/content/{contentId}`
+async fn read_public_content(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((slug, content_id)): Path<(String, Uuid)>,
+) -> Result<Response, Problem> {
+    let administrator = is_programme_administrator(&state, &headers, peer.0 .0.as_ref()).await;
+    let programme = find_programme_by_slug(&state.pool, &slug, !administrator).await?;
+
+    let row = sqlx::query_as::<_, (Uuid, String, String, String, Option<DateTime<Utc>>, String)>(
+        "SELECT id, kind, locale, status, published_at, body_markdown
+           FROM programme_content
+          WHERE id = $1 AND programme_id = $2 AND ($3 OR status = 'published')",
+    )
+    .bind(content_id)
+    .bind(programme.id)
+    .bind(administrator)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| Problem::new(ProblemType::NotFound, "No such content for that programme."))?;
+
+    Ok(Json(ContentView {
+        id: row.0,
+        kind: row.1,
+        locale: row.2,
+        status: row.3,
+        published_at: row.4,
+        body_markdown: row.5,
+    })
+    .into_response())
+}
+
+/// `GET /v1/programmes/{slug}/policy`
+async fn read_public_policy(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(slug): Path<String>,
+) -> Result<Response, Problem> {
+    let administrator = is_programme_administrator(&state, &headers, peer.0 .0.as_ref()).await;
+    let programme = find_programme_by_slug(&state.pool, &slug, !administrator).await?;
+
+    let row = sqlx::query_as::<_, (Uuid, i32, DateTime<Utc>, serde_json::Value)>(
+        "SELECT id, version, published_at, rules
+           FROM programme_policy_version
+          WHERE programme_id = $1
+          ORDER BY version DESC
+          LIMIT 1",
+    )
+    .bind(programme.id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| {
+        Problem::new(
+            ProblemType::NotFound,
+            "That programme has no published policy yet.",
+        )
+    })?;
+
+    Ok(Json(PolicyVersionView {
+        id: row.0,
+        programme_id: programme.id,
+        version: row.1,
+        published_at: row.2,
+        rules: row.3,
+    })
+    .into_response())
+}
+
+/// Whether the caller is an administrator with `programmes.manage`.
+///
+/// Optional on purpose: the same endpoint serves an anonymous participant and a console.
+/// A credential that is present but invalid is treated as anonymous rather than as an
+/// error — a public catalogue should not fail because a stale cookie was attached to it.
+async fn is_programme_administrator(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    peer: Option<&std::net::SocketAddr>,
+) -> bool {
+    match principal_from(state, headers, peer).await {
+        Ok(principal) => Authority { pool: &state.pool }
+            .holds(principal.account_id, SCOPE_PROGRAMMES_MANAGE)
+            .await
+            .unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+// ── loaders ───────────────────────────────────────────────────────────────────
+
+/// Loads one programme by id.
+async fn load_programme(pool: &PgPool, programme_id: Uuid) -> Result<ProgrammeView, Problem> {
+    let row = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<DateTime<Utc>>,
+            Option<DateTime<Utc>>,
+        ),
+    >(
+        "SELECT id, slug, name, status, default_entity_type, published_at, archived_at
+           FROM programme WHERE id = $1",
+    )
+    .bind(programme_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| Problem::new(ProblemType::NotFound, "No programme with that id."))?;
+
+    Ok(ProgrammeView {
+        id: row.0,
+        slug: row.1,
+        name: row.2,
+        status: row.3,
+        default_entity_type: row.4,
+        entity_types: load_entity_types(pool, programme_id).await?,
+        published_at: row.5,
+        archived_at: row.6,
+    })
+}
+
+/// Loads one programme by slug, optionally refusing anything that is not active.
+async fn find_programme_by_slug(
+    pool: &PgPool,
+    slug: &str,
+    active_only: bool,
+) -> Result<ProgrammeView, Problem> {
+    let row = sqlx::query_as::<_, (Uuid,)>(
+        "SELECT id FROM programme WHERE slug = $1 AND (NOT $2 OR status = 'active')",
+    )
+    .bind(slug)
+    .bind(active_only)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| Problem::new(ProblemType::NotFound, "No such programme."))?;
+    load_programme(pool, row.0).await
+}
+
+/// The programme's categories.
+async fn load_entity_types(
+    pool: &PgPool,
+    programme_id: Uuid,
+) -> Result<Vec<EntityTypeView>, Problem> {
+    let rows = sqlx::query_as::<_, (String, String, serde_json::Value)>(
+        "SELECT category_code, label, geometry_policy
+           FROM programme_entity_type
+          WHERE programme_id = $1
+          ORDER BY category_code",
+    )
+    .bind(programme_id)
+    .fetch_all(pool)
+    .await
+    .map_err(internal)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(code, label, geometry_policy)| EntityTypeView {
+            code,
+            label,
+            geometry_policy,
+        })
+        .collect())
+}
+
+/// One content row.
+async fn load_content(pool: &PgPool, content_id: Uuid) -> Result<ContentView, Problem> {
+    let row = sqlx::query_as::<_, (Uuid, String, String, String, Option<DateTime<Utc>>, String)>(
+        "SELECT id, kind, locale, status, published_at, body_markdown
+           FROM programme_content WHERE id = $1",
+    )
+    .bind(content_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| Problem::new(ProblemType::NotFound, "No such content."))?;
+
+    Ok(ContentView {
+        id: row.0,
+        kind: row.1,
+        locale: row.2,
+        status: row.3,
+        published_at: row.4,
+        body_markdown: row.5,
+    })
+}
+
+/// One draft.
+async fn load_draft(
+    pool: &PgPool,
+    programme_id: Uuid,
+    draft_id: Uuid,
+) -> Result<PolicyDraftView, Problem> {
+    let row = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            i32,
+            String,
+            Option<Uuid>,
+            DateTime<Utc>,
+            Option<DateTime<Utc>>,
+            Option<DateTime<Utc>>,
+            serde_json::Value,
+        ),
+    >(
+        "SELECT id, version, status, reviewer_id, created_at, decided_at, published_at, rules
+           FROM programme_policy_draft
+          WHERE id = $1 AND programme_id = $2",
+    )
+    .bind(draft_id)
+    .bind(programme_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| {
+        Problem::new(
+            ProblemType::NotFound,
+            "No draft with that id on that programme.",
+        )
+    })?;
+
+    Ok(PolicyDraftView {
+        id: row.0,
+        version: row.1,
+        status: row.2,
+        reviewer_id: row.3,
+        created_at: row.4,
+        decided_at: row.5,
+        published_at: row.6,
+        rules: row.7,
+    })
+}
+
+/// Inserts a validated set of categories.
+async fn insert_entity_types(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    programme_id: Uuid,
+    entity_types: &[EntityTypeInput],
+) -> Result<(), Problem> {
+    for entity_type in entity_types {
+        sqlx::query(
+            "INSERT INTO programme_entity_type (programme_id, category_code, label, geometry_policy)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (programme_id, category_code) DO UPDATE
+                 SET label = EXCLUDED.label,
+                     geometry_policy = EXCLUDED.geometry_policy,
+                     updated_at = now()",
+        )
+        .bind(programme_id)
+        .bind(&entity_type.code)
+        .bind(entity_type.label.trim())
+        .bind(entity_type.geometry_policy.clone().unwrap_or_else(|| serde_json::json!({})))
+        .execute(&mut **transaction)
+        .await
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
+fn validation(message: String) -> Problem {
+    Problem::new(ProblemType::ValidationFailed, message)
+}
+
+fn internal(error: sqlx::Error) -> Problem {
+    tracing::error!(%error, "a programme query failed");
+    Problem::new(
+        ProblemType::Internal,
+        "The service could not complete the request.",
+    )
+}
+
+fn outbox_problem(error: outbox::OutboxError) -> Problem {
+    tracing::error!(%error, "writing a programme event failed");
+    Problem::new(
+        ProblemType::Internal,
+        "The service could not complete the request.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slug_is_lowercase_words_with_single_hyphens() {
+        for good in ["sota", "summits-on-the-air", "iota-2026"] {
+            assert!(valid_slug(good), "{good}");
+        }
+        for bad in [
+            "",
+            "SOTA",
+            "summits--on",
+            "-sota",
+            "sota-",
+            "sota_2026",
+            "sota on air",
+        ] {
+            assert!(!valid_slug(bad), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn a_category_code_is_lowercase_with_underscores() {
+        for good in ["summit", "park_ref", "sota2026"] {
+            assert!(valid_category_code(good), "{good}");
+        }
+        for bad in ["", "Summit", "park-ref", "park ref"] {
+            assert!(!valid_category_code(bad), "{bad} should be refused");
+        }
+    }
+
+    fn entity_type(code: &str) -> EntityTypeInput {
+        EntityTypeInput {
+            code: code.into(),
+            label: code.into(),
+            geometry_policy: None,
+        }
+    }
+
+    #[test]
+    fn a_programme_needs_at_least_one_category() {
+        assert!(validate_entity_types(&[]).is_err());
+        assert!(validate_entity_types(&[entity_type("summit")]).is_ok());
+    }
+
+    #[test]
+    fn a_duplicate_category_is_refused() {
+        let error = validate_entity_types(&[entity_type("summit"), entity_type("summit")])
+            .expect_err("refused");
+        assert!(error.contains("twice"), "{error}");
+    }
+
+    #[test]
+    fn a_geometry_policy_must_name_known_geometry_types() {
+        let mut with_policy = entity_type("summit");
+        with_policy.geometry_policy = Some(serde_json::json!({ "allowed": ["Point"] }));
+        assert!(validate_entity_types(&[with_policy.clone()]).is_ok());
+
+        with_policy.geometry_policy = Some(serde_json::json!({ "allowed": ["Blob"] }));
+        let error = validate_entity_types(&[with_policy]).expect_err("refused");
+        assert!(error.contains("Blob"), "{error}");
+    }
+
+    #[test]
+    fn an_empty_geometry_policy_is_refused() {
+        let mut with_policy = entity_type("summit");
+        with_policy.geometry_policy = Some(serde_json::json!({ "allowed": [] }));
+        assert!(validate_entity_types(&[with_policy]).is_err());
+    }
+}

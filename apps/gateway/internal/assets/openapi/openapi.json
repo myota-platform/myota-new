@@ -4103,7 +4103,7 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -4132,6 +4132,23 @@
                   "validFrom": "2023-01-01",
                   "validTo": "2028-12-31",
                   "primary": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The decision carries no reason, or one shorter than three characters. A decision without a justification cannot be reviewed or explained.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank#validation-failed",
+                  "title": "Request validation failed",
+                  "status": 400,
+                  "detail": "A reason of at least three characters is required.",
+                  "requestId": "7c1f9e0a-3f2f-4d6e-9b71-1a2b3c4d5e6f"
                 }
               }
             }
@@ -4266,7 +4283,7 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -4298,6 +4315,23 @@
                   "createdAt": "2024-03-02T09:14:00Z",
                   "callsigns": [],
                   "recentNotifications": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The decision carries no reason, or one shorter than three characters. A decision without a justification cannot be reviewed or explained.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank#validation-failed",
+                  "title": "Request validation failed",
+                  "status": 400,
+                  "detail": "A reason of at least three characters is required.",
+                  "requestId": "7c1f9e0a-3f2f-4d6e-9b71-1a2b3c4d5e6f"
                 }
               }
             }
@@ -11311,6 +11345,85 @@
           },
           "primary": {
             "type": "boolean"
+          },
+          "decisionNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reviewer's justification, kept with the callsign."
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Which administrator decided."
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "evidence": {
+            "type": "array",
+            "description": "What the reviewer looks at. Present on the participant detail read; a list that joined evidence would be a list nobody can page.",
+            "items": {
+              "$ref": "#/components/schemas/CallsignEvidence"
+            }
+          }
+        }
+      },
+      "CallsignEvidence": {
+        "type": "object",
+        "required": [
+          "id",
+          "evidenceType",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidenceType": {
+            "type": "string",
+            "enum": [
+              "licence",
+              "official_listing",
+              "other"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the claimant said it came from."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hasObject": {
+            "type": "boolean",
+            "description": "Whether an uploaded document exists. The bytes are not served from here: the object lives in the S3-compatible store and is reached with a presigned URL."
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true
           }
         }
       },
@@ -11350,14 +11463,21 @@
       },
       "CallsignDecision": {
         "type": "object",
+        "description": "A reviewer's decision on a callsign's evidence. `reason` is required because the decision is the record: \"verified\" with no author and no justification cannot be reviewed, and it cannot be explained to the participant who asked.",
+        "required": [
+          "reason"
+        ],
         "properties": {
-          "note": {
+          "reason": {
             "type": "string",
-            "maxLength": 2000
+            "minLength": 3,
+            "maxLength": 2000,
+            "description": "What the reviewer saw and why it settles the claim."
           },
           "validTo": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "description": "The licence's expiry, when the evidence shows one. Recorded so a later import can refuse an expired licence without re-reading the document."
           }
         }
       },

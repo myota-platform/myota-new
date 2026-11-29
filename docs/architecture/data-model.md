@@ -109,8 +109,8 @@ This is the only database the gateway may ask `core` about.
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
-| `callsign` | `id`, `account_id`, `value`, `lifecycle_status`, `verified_at`, `valid_from`, `valid_to` | `status ∈ (UNVERIFIED, VERIFIED, RETIRED)`. Unique `(account_id, value)`. |
-| `callsign_evidence` | `id`, `callsign_id`, `evidence_type`, `source`, `checksum`, `metadata jsonb`, `status` | |
+| `callsign` | `id`, `account_id`, `value`, `lifecycle_status`, `verified_at`, `valid_from`, `valid_to`, `decided_by`, `decided_at`, `decision_note` | `status ∈ (UNVERIFIED, VERIFIED, RETIRED)`. Unique `(account_id, value)`. **The decision is attributed**: who, when and why. A rejection leaves the claim `UNVERIFIED`, so new evidence can reopen it. |
+| `callsign_evidence` | `id`, `callsign_id`, `evidence_type`, `source`, `checksum`, `metadata jsonb`, `status`, `decided_by`, `decided_at` | `status ∈ (pending, accepted, rejected)`. Evidence moves with the callsign decision: a verification that left a document `pending` would leave the next reviewer unsure whether it was looked at. |
 | `account_primary_callsign` | `account_id` PK, `callsign_id` UNIQUE | One primary per account; a callsign can be primary for at most one account. |
 | `role_definition` | `role_code` PK, `display_name`, `scopes text[]`, `is_system` | Catalogue of roles. |
 | `account_role` | `id`, `account_id` FK, `role_code` FK, `programme_id` FK, `jurisdiction_code`, `entity_type_code`, `scopes jsonb`, `valid_to` | Scoped grant. Partial index on open roles. |
@@ -122,9 +122,9 @@ This is the only database the gateway may ask `core` about.
 | --- | --- | --- |
 | `programme` | `id`, `slug` UNIQUE, `name`, `status`, `default_entity_type` | `status ∈ (draft, active, archived)`. |
 | `programme_entity_type` | `programme_id`, `category_code`, `label`, `geometry_policy jsonb` | Which categories a programme accepts. |
-| `programme_content` | `id`, `programme_id`, `kind`, `locale`, `body_markdown`, `status`, `published_at` | Public content pages. |
-| `programme_policy_version` | `id`, `programme_id`, `version`, `rules jsonb`, `published_at` | Immutable once published. |
-| `programme_policy_draft` | `id`, `programme_id`, `version`, `rules jsonb`, `status`, `reviewer_id` | `status ∈ (draft, in_review, approved, rejected)`. |
+| `programme_content` | `id`, `programme_id`, `kind`, `locale`, `body_markdown`, `status`, `published_at` | One live document per `(kind, locale)` — publishing supersedes the previous one rather than unpublishing it. |
+| `programme_policy_version` | `id`, `programme_id`, `version`, `rules jsonb`, `published_at` | **Immutable, enforced by a trigger** (`programme_policy_version_no_update` raises on `UPDATE` and `DELETE`). An award cites the rules it was evaluated under; superseding is a new version, and there is no other way. |
+| `programme_policy_draft` | `id`, `programme_id`, `version`, `rules jsonb`, `status`, `reviewer_id`, `decided_at`, `published_at` | `status ∈ (draft, in_review, approved, rejected)`. `published_at` is set once; publishing the same draft twice is refused. The version number is taken at publication, not at creation: two drafts prepared against one published version both say "next", and only one gets to be. |
 | `jurisdiction` | `id`, `code`, `name`, `parent_id` | Administrative geography used for role scoping — **not** the spatial catalogue. |
 
 ### Notifications — one ledger
