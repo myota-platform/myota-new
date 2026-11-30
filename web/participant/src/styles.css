@@ -62,6 +62,17 @@ textarea:focus-visible,
   border: 0;
 }
 
+/* ---- the design system, where an application needs more than a mockup ---------- */
+
+/* The hero's decoration is a 280 px circle positioned outside its own box, drawn by a
+   pseudo-element with no stacking context of its own. In the mockups nothing inside a hero
+   is clickable, so it never mattered; the activation screen puts the "Stop activation"
+   button there, and the circle sat on top of it and swallowed every click. A decorative
+   layer must never intercept a pointer. */
+.hero::after {
+  pointer-events: none;
+}
+
 /* ---- application states -------------------------------------------------------- */
 
 /* The auth card centres itself in the viewport, while a mockup is a page you scroll. */
