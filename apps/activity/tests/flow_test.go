@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/myota-platform/myota-new/apps/activity/internal/activations"
 	"github.com/myota-platform/myota-new/apps/activity/internal/api"
+	"github.com/myota-platform/myota-new/apps/activity/internal/awards"
 	"github.com/myota-platform/myota-new/apps/activity/internal/upstream"
 	"github.com/myota-platform/myota-new/libs/session"
 )
@@ -91,24 +93,44 @@ func (f *FakeGeodata) add(place Place) {
 
 // FakeCore answers the callsign question and the service-token exchange.
 type FakeCore struct {
-	mu        sync.Mutex
-	verified  map[uuid.UUID][]string
-	server    *httptest.Server
-	tokenHits int
+	mu       sync.Mutex
+	verified map[uuid.UUID][]string
+	scopes   map[uuid.UUID][]string
+	server   *httptest.Server
 }
 
 func newFakeCore(t *testing.T) *FakeCore {
 	t.Helper()
-	fake := &FakeCore{verified: map[uuid.UUID][]string{}}
+	fake := &FakeCore{verified: map[uuid.UUID][]string{}, scopes: map[uuid.UUID][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /internal/token", func(w http.ResponseWriter, r *http.Request) {
-		fake.mu.Lock()
-		fake.tokenHits++
-		fake.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"accessToken": "a-service-token",
 			"expiresAt":   time.Now().Add(time.Minute).UTC().Format(time.RFC3339),
 			"audience":    "service",
+		})
+	})
+	mux.HandleFunc("POST /internal/authorize", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			AccountID uuid.UUID `json:"accountId"`
+			Scope     string    `json:"scope"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fake.mu.Lock()
+		allowed := false
+		for _, scope := range fake.scopes[body.AccountID] {
+			if scope == body.Scope {
+				allowed = true
+			}
+		}
+		fake.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"allowed":         allowed,
+			"effectiveScopes": fake.scopes[body.AccountID],
+			"reason":          map[bool]string{true: "", false: "scope_not_held"}[allowed],
 		})
 	})
 	mux.HandleFunc("POST /internal/callsigns/verify", func(w http.ResponseWriter, r *http.Request) {
@@ -135,10 +157,40 @@ func newFakeCore(t *testing.T) *FakeCore {
 	return fake
 }
 
+// grant makes `scope` available to `account`, the way a role grant would.
+func (f *FakeCore) grant(account uuid.UUID, scope string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.scopes[account] = append(f.scopes[account], scope)
+}
+
 func (f *FakeCore) verify(account uuid.UUID, callsign string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.verified[account] = append(f.verified[account], callsign)
+}
+
+// FakeStore is the records bucket, in memory. Presigned URLs are shaped like the real ones —
+// a signed query with an expiry — without the signing, which `internal/s3` tests separately.
+type FakeStore struct {
+	mu      sync.Mutex
+	objects map[string][]byte
+}
+
+func newFakeStore() *FakeStore {
+	return &FakeStore{objects: map[string][]byte{}}
+}
+
+func (f *FakeStore) Put(_ context.Context, key, _ string, body []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.objects[key] = body
+	return nil
+}
+
+func (f *FakeStore) PresignGet(key string, ttl time.Duration) (string, time.Time) {
+	return "https://records.example.test/" + key + "?X-Amz-Signature=deadbeef&X-Amz-Expires=" +
+		strconv.Itoa(int(ttl.Seconds())), time.Now().Add(ttl)
 }
 
 // Harness is a router over a real database.
@@ -147,6 +199,7 @@ type Harness struct {
 	pool    *pgxpool.Pool
 	core    *FakeCore
 	places  *FakeGeodata
+	store   *FakeStore
 	private ed25519.PrivateKey
 }
 
@@ -174,7 +227,9 @@ func newHarness(t *testing.T) *Harness {
 	t.Cleanup(pool.Close)
 
 	// One test at a time: they share a database and the tables are truncated between them.
-	if _, err := pool.Exec(ctx, "TRUNCATE activation, qso, ops.outbox_event, ops.job CASCADE"); err != nil {
+	if _, err := pool.Exec(ctx, `
+		TRUNCATE activation, qso, award_definition, award_progress, award_request, award_issuance,
+		         ops.outbox_event, ops.job CASCADE`); err != nil {
 		t.Fatalf("truncating: %v", err)
 	}
 
@@ -188,13 +243,19 @@ func newHarness(t *testing.T) *Harness {
 		t.Fatalf("generating a key: %v", err)
 	}
 	verifier := session.NewVerifier(session.StaticKeys{"test-key": public}, "myota-core")
+	store := newFakeStore()
+	coreClient := upstream.NewCore(core.server.URL, "activity", strings.Repeat("s", 40))
 	handler := &api.API{
 		Activations: activations.New(pool, upstream.NewGeodata(places.server.URL)),
-		Callsigns:   upstream.NewCallsigns(core.server.URL, "activity", strings.Repeat("s", 40)),
+		Core:        coreClient,
+		Awards:      awards.New(pool, store),
 		Verifier:    verifier,
 		Log:         slogDiscard(),
 	}
-	return &Harness{app: handler.Router(), pool: pool, core: core, places: places, private: private}
+	return &Harness{
+		app: handler.Router(), pool: pool, core: core, places: places, store: store,
+		private: private,
+	}
 }
 
 // token signs a token the way `core` does — the verifier's real path, not a mock of it.

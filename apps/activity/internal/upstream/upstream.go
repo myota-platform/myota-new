@@ -35,6 +35,9 @@ var ErrNotPublished = errors.New("upstream: the entity is not published")
 // ErrCallsignNotVerified means the account does not hold that callsign, verified.
 var ErrCallsignNotVerified = errors.New("upstream: the callsign is not verified for this account")
 
+// ErrNotAuthorized means `core` refused the scope, or could not be asked.
+var ErrNotAuthorized = errors.New("upstream: the account may not do that")
+
 // httpClient bounds every call. Five seconds, the same budget `geodata` allows for its own
 // cross-service reads: long enough for a cold replica, short enough that a caller waiting on
 // a logging screen notices the right thing.
@@ -106,8 +109,9 @@ func (g *Geodata) Published(ctx context.Context, entityID uuid.UUID) (activation
 	}, nil
 }
 
-// Callsigns asks `core` whether an account holds a verified callsign.
-type Callsigns struct {
+// Core asks `core` the two questions this service cannot answer alone: whether an account
+// holds a verified callsign, and whether it may manage awards for a programme.
+type Core struct {
 	base   string
 	name   string
 	secret string
@@ -121,14 +125,14 @@ type Callsigns struct {
 	expiresAt time.Time
 }
 
-// NewCallsigns builds the client.
-func NewCallsigns(base, name, secret string) *Callsigns {
-	return &Callsigns{base: strings.TrimRight(base, "/"), name: name, secret: secret, http: httpClient()}
+// NewCore builds the client.
+func NewCore(base, name, secret string) *Core {
+	return &Core{base: strings.TrimRight(base, "/"), name: name, secret: secret, http: httpClient()}
 }
 
 // Verified returns nil when the account holds the callsign and it is verified, and
 // `ErrCallsignNotVerified` otherwise.
-func (c *Callsigns) Verified(ctx context.Context, accountID uuid.UUID, callsign string) error {
+func (c *Core) Verified(ctx context.Context, accountID uuid.UUID, callsign string) error {
 	token, err := c.serviceToken(ctx)
 	if err != nil {
 		return err
@@ -169,8 +173,58 @@ func (c *Callsigns) Verified(ctx context.Context, accountID uuid.UUID, callsign 
 	return nil
 }
 
+// Allows asks `core` whether `accountID` may perform `scope` for `programmeID`.
+//
+// The decision is computed from the open grants on every call (ADR-0013), so a revoked role is
+// effective on the next request rather than at token expiry. An unreachable `core` is a `no`:
+// an authorisation question that cannot be answered is not a licence to proceed.
+func (c *Core) Allows(ctx context.Context, accountID, sessionID uuid.UUID, scope string, programmeID uuid.UUID) error {
+	token, err := c.serviceToken(ctx)
+	if err != nil {
+		return err
+	}
+
+	body, err := json.Marshal(map[string]any{
+		"accountId":   accountID,
+		"sessionId":   sessionID,
+		"scope":       scope,
+		"programmeId": programmeID,
+	})
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.base+"/internal/authorize", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("content-type", "application/json")
+	request.Header.Set("authorization", "Bearer "+token)
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotAuthorized, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("%w: core answered %d", ErrNotAuthorized, response.StatusCode)
+	}
+
+	var answer struct {
+		Allowed bool   `json:"allowed"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<16)).Decode(&answer); err != nil {
+		return fmt.Errorf("%w: %v", ErrNotAuthorized, err)
+	}
+	if !answer.Allowed {
+		return fmt.Errorf("%w: %s", ErrNotAuthorized, answer.Reason)
+	}
+	return nil
+}
+
 // serviceToken returns a cached service token, fetching one when it is missing or nearly due.
-func (c *Callsigns) serviceToken(ctx context.Context) (string, error) {
+func (c *Core) serviceToken(ctx context.Context) (string, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 

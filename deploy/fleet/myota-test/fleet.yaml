@@ -43,7 +43,7 @@ keepResources: true
 
 helm:
   repo: oci://ghcr.io/myota-platform/charts/myota
-  version: 0.11.6
+  version: 0.11.7
   releaseName: myota
   valuesFiles:
     - values.yaml

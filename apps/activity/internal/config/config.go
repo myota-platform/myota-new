@@ -39,6 +39,15 @@ type Config struct {
 	JWKSURL string
 	// KeyRefresh bounds how long a fetched key set is trusted.
 	KeyRefresh time.Duration
+	// The records bucket, for award certificates. A missing credential is not fatal at
+	// startup — the service still serves awards and progress — and issuing one returns a
+	// named error rather than a pod that will not start.
+	S3Endpoint        string
+	S3SigningEndpoint string
+	S3Region          string
+	S3BucketRecords   string
+	S3AccessKey       string
+	S3SecretKey       string
 	// LogLevel is `debug`, `info`, `warn` or `error`, for the one log line format the
 	// operator reads. Unknown values fall back to `info` rather than failing: a typo in a log
 	// level must not stop a service that is otherwise configured.
@@ -62,6 +71,13 @@ func Load() (Config, error) {
 // without mutating the process environment — which the Go test runner shares between
 // parallel tests.
 func fromLookup(lookup func(string) (string, bool)) (Config, error) {
+	optional := func(name, fallback string) string {
+		if value, ok := lookup(name); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+		return fallback
+	}
+
 	get := func(name string) (string, error) {
 		value, ok := lookup(name)
 		if !ok || strings.TrimSpace(value) == "" {
@@ -159,16 +175,22 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	return Config{
-		ListenAddr:    listenAddr,
-		DatabaseURL:   fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, password, host, port, name),
-		CoreURL:       strings.TrimRight(coreURL, "/"),
-		GeodataURL:    geodataURL,
-		ServiceName:   serviceName,
-		ServiceSecret: secret,
-		Issuer:        issuer,
-		JWKSURL:       strings.TrimRight(coreURL, "/") + "/internal/auth/jwks",
-		KeyRefresh:    keyRefresh,
-		LogLevel:      logLevel,
+		ListenAddr:        listenAddr,
+		DatabaseURL:       fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", user, password, host, port, name),
+		CoreURL:           strings.TrimRight(coreURL, "/"),
+		GeodataURL:        geodataURL,
+		ServiceName:       serviceName,
+		ServiceSecret:     secret,
+		Issuer:            issuer,
+		JWKSURL:           strings.TrimRight(coreURL, "/") + "/internal/auth/jwks",
+		KeyRefresh:        keyRefresh,
+		LogLevel:          logLevel,
+		S3Endpoint:        optional("ACTIVITY_S3_ENDPOINT", ""),
+		S3SigningEndpoint: optional("ACTIVITY_S3_SIGNING_ENDPOINT", ""),
+		S3Region:          optional("ACTIVITY_S3_REGION", "us-east-1"),
+		S3BucketRecords:   optional("ACTIVITY_S3_BUCKET_RECORDS", ""),
+		S3AccessKey:       optional("ACTIVITY_S3_ACCESS_KEY", ""),
+		S3SecretKey:       optional("ACTIVITY_S3_SECRET_KEY", ""),
 	}, nil
 }
 

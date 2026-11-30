@@ -53,7 +53,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
             core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger. Two Deployments from one image: core serves HTTP, core-worker claims notification.send jobs and delivers. A relay mode is planned and not built." "Rust 2024, Axum, SQLx"
             geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_AsMVT, source adapters and imports, conflation, review, and provenance. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
-            activity = container "activity" "Activations, live QSO logging, ADIF import, award definitions and issuance, statistics and leaderboards. Verifies participant tokens itself, from core's published keys." "Go 1.24, net/http, pgx"
+            activity = container "activity" "Activations, live QSO logging, award definitions, evaluation and issuance, statistics. Verifies participant tokens itself, from core's published keys; writes award certificates to the records bucket." "Go 1.24, net/http, pgx"
 
             adminWeb = container "Admin Console" "Operator interface: sign-in with a second factor, imports and review, programmes and awards, identity administration. Holds no token in storage: the refresh credential is an HttpOnly cookie and the access token lives in memory." "Vue 3, Vite" "Static"
             participantWeb = container "Participant App" "Participant interface: discover, map, live activation, awards." "Svelte 5, Vite" "Static"
@@ -141,6 +141,8 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         activity -> geodata "Reads entity geometry when an activation closes" "HTTPS, 2s timeout"
         activity -> geodata "Captures the entity name and elevation at activation start" "HTTPS, 5s timeout"
         activity -> core "Asks whether the caller holds a verified callsign (POST /internal/callsigns/verify)" "HTTPS, service token"
+        activity -> core "Asks whether an administrator may manage an award (POST /internal/authorize)" "HTTPS, service token"
+        activity -> objectStorage "Writes an award certificate and mints a presigned download" "HTTPS, presigned"
         geodata -> activity "Reads deletion impact before retiring an entity" "HTTPS, 2s timeout"
 
         // ------------------------------------------------------------------

@@ -102,6 +102,11 @@ most important rule in this repository.
   holds *for the same programme*, and no actor can revoke their own last administrator
   role. Both rules live in `apps/core/src/authority.rs` and are evaluated at write time.
 
+- **An award is computed, not approved.** Conditions are a closed vocabulary validated when a
+  definition is written; evaluation is a job over the participant's own log; a satisfied request
+  issues immediately, because "approved" and "satisfied" are the same fact
+  ([ADR-0018](docs/decisions/0018-awards-are-computed-from-the-log.md)). The certificate is an
+  SVG in the records bucket, reachable only through a short-lived presigned URL.
 - **Attribution is checked, not assumed.** An activation is written only after `core` says the
   caller holds the callsign, verified (`POST /internal/callsigns/verify`). That endpoint is a
   *fact*, not a decision: participants hold no roles, so `/internal/authorize` cannot answer

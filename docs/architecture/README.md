@@ -368,6 +368,33 @@ readable in one file. A programme's composed rules (ADR-0014) are what an award 
 be evaluated against, and that is P6's job; until then a contact made is a contact scored, and
 an unknown band or mode scores one rather than zero.
 
+## Awards: a closed vocabulary, evaluated by a job
+
+An administrator defines an award against a programme; a participant's progress is computed
+from their own closed activations; a satisfied award is issued as a certificate.
+
+```
+POST   /v1/admin/awards                 define (awards.manage, asked of core)
+PATCH  /v1/admin/awards/{id}            rename, re-rule (bumps the version), activate, archive
+GET    /v1/awards[?programmeId=]        the active awards
+GET    /v1/awards/{id}/progress         this account's stored evaluation
+POST   /v1/awards/{id}/requests         claim it — 409 with the numbers when unmet
+GET    /v1/awards/mine                  issued certificates
+GET    /v1/awards/mine/{issuanceId}     a presigned URL, valid ten minutes
+```
+
+- **The rules are a closed vocabulary** (`at_least`, `all`, `any` over seven metrics),
+  validated where a definition is written. A misspelled metric is a `400`, not an award that
+  never fires — the same reasoning as `core`'s programme rules (ADR-0014).
+- **Progress is a stored row**, keyed `(award_id, account_id)` and written by upsert, so a
+  re-run cannot duplicate it. Closing an activation writes one `award.evaluate` job in the same
+  transaction; the worker claims it and evaluates every active award of the programme once.
+- **Nothing approves an award.** The conditions are a computation over the participant's own
+  log; a human in that path would be approving arithmetic. A satisfied request issues at once.
+- **The certificate is an SVG in the records bucket**, not a row: a document in a database is a
+  document every query pays for. The download is a presigned URL with a ten-minute life, and the
+  key carries a random component, so nothing about an award or an account reveals it.
+
 ## The public catalogue: reads, and tiles without a tile server
 
 Participants and anonymous visitors read the published catalogue through `geodata`:

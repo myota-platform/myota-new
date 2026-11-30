@@ -10,6 +10,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,19 +25,35 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/myota-platform/myota-new/apps/activity/internal/activations"
+	"github.com/myota-platform/myota-new/apps/activity/internal/awards"
 	"github.com/myota-platform/myota-new/apps/activity/internal/upstream"
 	"github.com/myota-platform/myota-new/libs/session"
 )
 
-// Callsigns is the question the API asks before it starts an activation.
-type Callsigns interface {
+// Core is what this service asks `core`: whether a callsign is verified, and whether an
+// account may administer an award.
+type Core interface {
 	Verified(ctx context.Context, accountID uuid.UUID, callsign string) error
+	Allows(ctx context.Context, accountID, sessionID uuid.UUID, scope string, programmeID uuid.UUID) error
+}
+
+// Awards is the award domain.
+type Awards interface {
+	CreateDefinition(ctx context.Context, programmeID uuid.UUID, code, name string, rules json.RawMessage) (awards.Definition, error)
+	UpdateDefinition(ctx context.Context, id uuid.UUID, name, status *string, rules json.RawMessage) (awards.Definition, error)
+	Definition(ctx context.Context, id uuid.UUID) (awards.Definition, error)
+	Definitions(ctx context.Context, programmeID *uuid.UUID, includeInactive bool) ([]awards.Definition, error)
+	Evaluate(ctx context.Context, accountID, programmeID uuid.UUID) ([]awards.Progress, error)
+	Request(ctx context.Context, awardID, accountID uuid.UUID, note string) (awards.Issuance, awards.Progress, error)
+	DownloadURL(ctx context.Context, accountID, issuanceID uuid.UUID) (string, time.Time, error)
+	Issuances(ctx context.Context, accountID uuid.UUID) ([]map[string]any, error)
 }
 
 // API holds what the handlers need.
 type API struct {
 	Activations *activations.Service
-	Callsigns   Callsigns
+	Core        Core
+	Awards      Awards
 	Verifier    *session.Verifier
 	Log         *slog.Logger
 }
@@ -51,8 +68,24 @@ func (a *API) Router() http.Handler {
 	mux.Handle("GET /v1/activations/{id}", a.participant(a.read))
 	mux.Handle("POST /v1/activations/{id}/qsos", a.participant(a.addQSO))
 	mux.Handle("POST /v1/activations/{id}/close", a.participant(a.close))
+
+	// Awards. The participant surface reads and requests; the administrator surface defines.
+	// Two patterns, not four. `GET /v1/awards/{id}/progress` and
+	// `GET /v1/awards/mine/{issuanceId}` are ambiguous — `/v1/awards/mine/progress` matches
+	// both — and Go's router refuses to guess. So one wildcard pattern dispatches on the
+	// segment: `mine` is the caller's own list and certificates, anything else is an award id.
+	mux.Handle("GET /v1/awards", a.participant(a.listAwards))
+	mux.Handle("GET /v1/awards/{id}", a.participant(a.awardRoot))
+	mux.Handle("GET /v1/awards/{id}/{sub}", a.participant(a.awardChild))
+	mux.Handle("POST /v1/awards/{id}/requests", a.participant(a.requestAward))
+	mux.Handle("GET /v1/admin/awards", a.admin(a.listDefinitions))
+	mux.Handle("POST /v1/admin/awards", a.admin(a.createDefinition))
+	mux.Handle("PATCH /v1/admin/awards/{id}", a.admin(a.updateDefinition))
 	return mux
 }
+
+// The scope an award definition needs. It is `core`'s vocabulary; this service only asks.
+const scopeAwardsManage = "awards.manage"
 
 // identity is the caller, as this service needs them.
 type identity struct {
@@ -98,6 +131,82 @@ func (a *API) participant(next http.HandlerFunc) http.Handler {
 		})
 		next(w, r.WithContext(ctx))
 	})
+}
+
+// admin verifies an administrator token and asks `core` whether the caller may administer
+// awards for the programme the request names.
+//
+// The scope check is here rather than in the handler because every administrator route needs
+// it, and a handler that forgets it is a handler that grants. `programmeId` comes from the
+// body or the query; a route with neither asks the question without a programme, which the
+// decision endpoint answers against unscoped grants only.
+func (a *API) admin(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		value := r.Header.Get("authorization")
+		token, ok := strings.CutPrefix(value, "Bearer ")
+		if !ok || strings.TrimSpace(token) == "" {
+			problem(w, http.StatusUnauthorized, "An administrator session is required for this route.")
+			return
+		}
+		verified, err := a.Verifier.Verify(r.Context(), strings.TrimSpace(token))
+		if err != nil {
+			a.Log.Warn("refusing an administrator token", "error", err)
+			problem(w, http.StatusUnauthorized, "The session is not valid.")
+			return
+		}
+		if verified.Audience != session.AudienceAdmin {
+			problem(w, http.StatusForbidden, "This route requires an administrator session.")
+			return
+		}
+		accountID, err := uuid.Parse(verified.AccountID)
+		if err != nil {
+			problem(w, http.StatusUnauthorized, "The session is not valid.")
+			return
+		}
+		sessionID, _ := uuid.Parse(verified.SessionID)
+
+		programmeID := programmeFromRequest(r)
+		if err := a.Core.Allows(r.Context(), accountID, sessionID, scopeAwardsManage, programmeID); err != nil {
+			if errors.Is(err, upstream.ErrNotAuthorized) {
+				problem(w, http.StatusForbidden, "This route requires the awards.manage scope.")
+				return
+			}
+			a.fail(w, "asking core about an administrator scope", err)
+			return
+		}
+
+		ctx := context.WithValue(r.Context(), identityKey{}, identity{
+			accountID: accountID, sessionID: sessionID,
+		})
+		next(w, r.WithContext(ctx))
+	})
+}
+
+// programmeFromRequest reads the programme a request is about, from the query or the body.
+//
+// The body is read and put back: a handler still needs to decode it, and an authorisation
+// check that consumed the request would be a check that broke the route it guards.
+func programmeFromRequest(r *http.Request) uuid.UUID {
+	if raw := r.URL.Query().Get("programmeId"); raw != "" {
+		if parsed, err := uuid.Parse(raw); err == nil {
+			return parsed
+		}
+	}
+	if r.Body == nil {
+		return uuid.Nil
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return uuid.Nil
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var probe struct {
+		ProgrammeID uuid.UUID `json:"programmeId"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return uuid.Nil
+	}
+	return probe.ProgrammeID
 }
 
 func caller(r *http.Request) identity {
@@ -158,7 +267,7 @@ func (a *API) start(w http.ResponseWriter, r *http.Request) {
 
 	// The callsign must be the caller's, and verified. Asked before the row is written, so a
 	// refused start leaves nothing behind.
-	if err := a.Callsigns.Verified(r.Context(), who.accountID, body.Callsign); err != nil {
+	if err := a.Core.Verified(r.Context(), who.accountID, body.Callsign); err != nil {
 		if errors.Is(err, upstream.ErrCallsignNotVerified) {
 			problem(w, http.StatusForbidden,
 				"That callsign is not verified on this account, so an activation cannot be attributed to it.")
@@ -277,6 +386,218 @@ func (a *API) read(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"activation": activation, "qsos": log})
 }
 
+// ── awards ──────────────────────────────────────────────────────────────────
+
+func (a *API) listAwards(w http.ResponseWriter, r *http.Request) {
+	programme := programmeFromRequest(r)
+	var filter *uuid.UUID
+	if programme != uuid.Nil {
+		filter = &programme
+	}
+	definitions, err := a.Awards.Definitions(r.Context(), filter, false)
+	if err != nil {
+		a.domainFailure(w, err, "listing awards")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": definitions, "nextCursor": nil})
+}
+
+// awardRoot answers `/v1/awards/{id}`: either the caller's own certificates (`mine`) or one
+// award's definition.
+func (a *API) awardRoot(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("id") == "mine" {
+		a.myAwards(w, r)
+		return
+	}
+	a.readAward(w, r)
+}
+
+// awardChild answers `/v1/awards/{id}/{sub}`: `mine/<issuanceId>` for a certificate URL, or
+// `<awardId>/progress` for the stored evaluation.
+func (a *API) awardChild(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("id") == "mine" {
+		a.myCertificate(w, r)
+		return
+	}
+	if r.PathValue("sub") == "progress" {
+		a.awardProgress(w, r)
+		return
+	}
+	problem(w, http.StatusNotFound, "No such award route.")
+}
+
+func (a *API) readAward(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	definition, err := a.Awards.Definition(r.Context(), id)
+	if err != nil {
+		a.domainFailure(w, err, "reading an award")
+		return
+	}
+	writeJSON(w, http.StatusOK, definition)
+}
+
+func (a *API) awardProgress(w http.ResponseWriter, r *http.Request) {
+	who := caller(r)
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	definition, err := a.Awards.Definition(r.Context(), id)
+	if err != nil {
+		a.domainFailure(w, err, "reading an award")
+		return
+	}
+	progress, err := a.Awards.Evaluate(r.Context(), who.accountID, definition.ProgrammeID)
+	if err != nil {
+		a.domainFailure(w, err, "evaluating progress")
+		return
+	}
+	for _, entry := range progress {
+		if entry.AwardID == id {
+			writeJSON(w, http.StatusOK, entry)
+			return
+		}
+	}
+	// An award that is not active has no progress row; the definition still exists.
+	writeJSON(w, http.StatusOK, map[string]any{"awardId": id, "satisfied": false, "requirements": []any{}})
+}
+
+// requestAward is the acceptance criterion's route: an award whose conditions are unmet cannot
+// be requested, and the refusal says what is missing.
+func (a *API) requestAward(w http.ResponseWriter, r *http.Request) {
+	who := caller(r)
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+
+	var body struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &body) {
+		return
+	}
+
+	issuance, progress, err := a.Awards.Request(r.Context(), id, who.accountID, body.Note)
+	switch {
+	case errors.Is(err, awards.ErrNotSatisfied):
+		w.Header().Set("content-type", "application/problem+json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":     "about:blank#award-not-satisfied",
+			"title":    "The award's conditions are not met",
+			"status":   http.StatusConflict,
+			"detail":   "This log does not meet the award's conditions yet.",
+			"progress": progress,
+		})
+		return
+	case errors.Is(err, awards.ErrAlreadyIssued):
+		problem(w, http.StatusConflict, "This account already holds that award.")
+		return
+	case err != nil:
+		a.domainFailure(w, err, "requesting an award")
+		return
+	}
+	writeJSON(w, http.StatusCreated, issuance)
+}
+
+func (a *API) myAwards(w http.ResponseWriter, r *http.Request) {
+	who := caller(r)
+	issuances, err := a.Awards.Issuances(r.Context(), who.accountID)
+	if err != nil {
+		a.domainFailure(w, err, "listing certificates")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": issuances, "nextCursor": nil})
+}
+
+// myCertificate mints a short-lived URL. The URL is the only way to the bytes: the bucket is
+// private, and the key is random, so an award id cannot be turned into somebody's certificate.
+func (a *API) myCertificate(w http.ResponseWriter, r *http.Request) {
+	who := caller(r)
+	// The route is `/v1/awards/{id}/{sub}` and this handler is reached when `id` is `mine`, so
+	// the issuance id is the `sub` segment. Both names are read because Go's router names the
+	// segment after the pattern, not after the meaning.
+	raw := r.PathValue("issuanceId")
+	if raw == "" {
+		raw = r.PathValue("sub")
+	}
+	issuanceID, err := uuid.Parse(raw)
+	if err != nil {
+		problem(w, http.StatusNotFound, "No certificate with that id.")
+		return
+	}
+	url, expires, err := a.Awards.DownloadURL(r.Context(), who.accountID, issuanceID)
+	if err != nil {
+		a.domainFailure(w, err, "minting a certificate URL")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "expiresAt": expires})
+}
+
+// defineRequest is the contract's `AwardDefinitionCreate`.
+type defineRequest struct {
+	ProgrammeID uuid.UUID       `json:"programmeId"`
+	Code        string          `json:"code"`
+	Name        string          `json:"name"`
+	Rules       json.RawMessage `json:"rules"`
+}
+
+func (a *API) createDefinition(w http.ResponseWriter, r *http.Request) {
+	var body defineRequest
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.ProgrammeID == uuid.Nil || strings.TrimSpace(body.Code) == "" {
+		problem(w, http.StatusBadRequest, "programmeId, code, name and rules are required.")
+		return
+	}
+	definition, err := a.Awards.CreateDefinition(r.Context(), body.ProgrammeID, body.Code, body.Name, body.Rules)
+	if err != nil {
+		a.domainFailure(w, err, "creating an award")
+		return
+	}
+	writeJSON(w, http.StatusCreated, definition)
+}
+
+func (a *API) listDefinitions(w http.ResponseWriter, r *http.Request) {
+	programme := programmeFromRequest(r)
+	var filter *uuid.UUID
+	if programme != uuid.Nil {
+		filter = &programme
+	}
+	definitions, err := a.Awards.Definitions(r.Context(), filter, true)
+	if err != nil {
+		a.domainFailure(w, err, "listing awards")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": definitions, "nextCursor": nil})
+}
+
+func (a *API) updateDefinition(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name   *string         `json:"name"`
+		Status *string         `json:"status"`
+		Rules  json.RawMessage `json:"rules"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	definition, err := a.Awards.UpdateDefinition(r.Context(), id, body.Name, body.Status, body.Rules)
+	if err != nil {
+		a.domainFailure(w, err, "updating an award")
+		return
+	}
+	writeJSON(w, http.StatusOK, definition)
+}
+
 // ── helpers ─────────────────────────────────────────────────────────────────
 
 func pathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -312,6 +633,12 @@ func (a *API) domainFailure(w http.ResponseWriter, err error, what string) {
 		problem(w, http.StatusConflict,
 			"Another activation is already open for that callsign. Close it before starting another.")
 	case errors.Is(err, activations.ErrInvalid):
+		problem(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, awards.ErrNotFound):
+		problem(w, http.StatusNotFound, "No award with that id.")
+	case errors.Is(err, awards.ErrNotActive):
+		problem(w, http.StatusConflict, "That award is not active, so it cannot be requested.")
+	case errors.Is(err, awards.ErrInvalid):
 		problem(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, upstream.ErrNotPublished):
 		problem(w, http.StatusUnprocessableEntity,

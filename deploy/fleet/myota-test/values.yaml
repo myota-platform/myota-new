@@ -71,6 +71,12 @@ services:
     # callsign question and the token exchange.
     geodataUrl: http://geodata:8080
     coreUrl: http://core:8080
+    # Certificates go to the records bucket — the one whose backups are the irreplaceable
+    # ones, because an issuance is a record of something that happened.
+    storage:
+      endpoint: http://silo.silo.svc.cluster.local:9000
+      signingEndpoint: https://silo-api.spainip.es
+      bucketRecords: myota-test-records
   gateway:
     enabled: true
 

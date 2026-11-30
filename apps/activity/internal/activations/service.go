@@ -25,6 +25,7 @@ package activations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -336,7 +337,23 @@ func (s *Service) Close(ctx context.Context, accountID, activationID uuid.UUID, 
 		if _, err := s.store.Enqueue(ctx, tx, event); err != nil {
 			return err
 		}
-		return nil
+
+		// The consequence of closing: this account's award progress for this programme is
+		// now out of date. The job is written on the same transaction as the closure, so a
+		// commit that records the close and a rollback that does not both leave the queue
+		// truthful. One job for the programme rather than one per award: evaluation reads the
+		// log once and updates every active award.
+		payload, err := json.Marshal(map[string]any{
+			"accountId":   accountID,
+			"programmeId": activation.ProgrammeID,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx,
+			`INSERT INTO ops.job (id, kind, payload) VALUES ($1, 'award.evaluate', $2)`,
+			uuid.New(), payload)
+		return err
 	})
 	if err != nil {
 		return Activation{}, err

@@ -24,9 +24,12 @@ import (
 
 	"github.com/myota-platform/myota-new/apps/activity/internal/activations"
 	"github.com/myota-platform/myota-new/apps/activity/internal/api"
+	"github.com/myota-platform/myota-new/apps/activity/internal/awards"
 	"github.com/myota-platform/myota-new/apps/activity/internal/config"
 	"github.com/myota-platform/myota-new/apps/activity/internal/db"
+	"github.com/myota-platform/myota-new/apps/activity/internal/s3"
 	"github.com/myota-platform/myota-new/apps/activity/internal/upstream"
+	"github.com/myota-platform/myota-new/apps/activity/internal/worker"
 	"github.com/myota-platform/myota-new/libs/session"
 )
 
@@ -56,12 +59,22 @@ func run() error {
 	return runWith(os.Args[1:])
 }
 
-// runWith is run over explicit arguments, so the version path can be tested without starting
-// a server or reading the environment.
+// runWith is run over explicit arguments, so each mode can be tested without starting a
+// server or reading the environment.
+//
+// Three modes, as the architecture asks of every service (AGENTS §2):
+//
+//	activity            serve HTTP
+//	activity worker     claim `award.evaluate` jobs
+//	activity --version  print the build and exit
 func runWith(args []string) error {
+	mode := "serve"
 	for _, arg := range args {
-		if arg == "--version" || arg == "version" {
+		switch arg {
+		case "--version", "version":
 			return errVersion
+		case "worker":
+			mode = "worker"
 		}
 	}
 
@@ -89,11 +102,31 @@ func runWith(args []string) error {
 	keys := session.NewJWKS(cfg.JWKSURL, &http.Client{Timeout: 5 * time.Second}, cfg.KeyRefresh)
 	verifier := session.NewVerifier(keys, cfg.Issuer)
 
+	core := upstream.NewCore(cfg.CoreURL, cfg.ServiceName, cfg.ServiceSecret)
+	storage := s3.New(s3.Config{
+		Endpoint:       cfg.S3Endpoint,
+		PublicEndpoint: cfg.S3SigningEndpoint,
+		Region:         cfg.S3Region,
+		Bucket:         cfg.S3BucketRecords,
+		AccessKey:      cfg.S3AccessKey,
+		SecretKey:      cfg.S3SecretKey,
+	})
+
 	handler := &api.API{
 		Activations: activations.New(pool, upstream.NewGeodata(cfg.GeodataURL)),
-		Callsigns:   upstream.NewCallsigns(cfg.CoreURL, cfg.ServiceName, cfg.ServiceSecret),
+		Core:        core,
+		Awards:      awards.New(pool, storage),
 		Verifier:    verifier,
 		Log:         log,
+	}
+
+	if mode == "worker" {
+		// No HTTP listener at all: this process serves nothing, so a probe on it would be a
+		// probe of the wrong thing.
+		awardWorker := worker.New(pool, awards.New(pool, storage), log)
+		awardWorker.Run(ctx)
+		log.Info("worker stopped")
+		return nil
 	}
 
 	server := &http.Server{
