@@ -16,8 +16,12 @@
 //      are the words the API uses.
 //   4. **A failure says what to fix.** "Object storage is not configured" and "the upload
 //      failed" are different problems with different owners.
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref } from 'vue'
 import { ApiError, api } from '../api.js'
+
+// Leaflet is ~45 KB gzipped and only this section draws a map, so the component that imports it
+// is loaded when the geodata route is — not when the console signs in.
+const MapPanel = defineAsyncComponent(() => import('../components/MapPanel.vue'))
 
 const ADAPTERS = ['GOVERNMENT_GIS', 'PARKSERVE_US', 'OSM', 'MANUAL']
 const FORMATS = ['geojson', 'wfs_geojson', 'arcgis', 'kml', 'gpx', 'shapefile_zip', 'osm_pbf', 'csv_wkt']
@@ -35,6 +39,9 @@ const importForm = reactive({ open: false, busy: false, error: null, sourceId: '
 const selected = ref(null)
 const detail = reactive({ run: null, candidates: [], errors: [], conflations: [], loading: false, error: null })
 const tab = ref('candidates')
+/** The candidate the map and the table are both pointing at, by id. */
+const focused = ref(null)
+const mapPanel = ref(null)
 const deciding = reactive({ busy: false, error: null })
 const publishing = reactive({ busy: false, error: null })
 
@@ -228,6 +235,7 @@ async function open(run) {
   detail.loading = true
   detail.error = null
   tab.value = 'candidates'
+  focused.value = null
   try {
     await loadDetail(run.id)
   } catch (cause) {
@@ -248,6 +256,11 @@ async function loadDetail(runId) {
   detail.candidates = candidates.items
   detail.errors = errors.items
   detail.conflations = conflations.items
+}
+
+/** Selects a candidate. The map pans to it; selecting the same one again clears it. */
+function focus(candidateId) {
+  focused.value = focused.value === candidateId ? null : candidateId
 }
 
 async function decide(row, resolution) {
@@ -484,6 +497,19 @@ function when(value) {
                   <p v-else-if="detail.error" class="alert" role="alert">{{ detail.error }}</p>
 
                   <div v-else style="padding: 12px 4px 0">
+                    <Suspense>
+                      <MapPanel
+                        ref="mapPanel"
+                        :candidates="detail.candidates"
+                        :conflations="detail.conflations"
+                        :selected-id="focused"
+                        @select="focus"
+                      />
+                      <template #fallback>
+                        <p class="skeleton" style="min-height: 380px">Loading the map…</p>
+                      </template>
+                    </Suspense>
+
                     <nav aria-label="Run sections" class="tabs">
                       <button
                         v-for="name in ['candidates', 'errors', 'matches']"
@@ -535,7 +561,13 @@ function when(value) {
                           </tr>
                         </thead>
                         <tbody>
-                          <tr v-for="candidate in detail.candidates" :key="candidate.id" style="border-top: 1px solid var(--line)">
+                          <tr
+                            v-for="candidate in detail.candidates"
+                            :key="candidate.id"
+                            :class="{ 'is-focused': focused === candidate.id }"
+                            style="border-top: 1px solid var(--line)"
+                            @click="focus(candidate.id)"
+                          >
                             <td style="padding: 8px"><code>{{ candidate.sourceFeatureId }}</code></td>
                             <td style="padding: 8px">{{ candidate.name ?? '—' }}</td>
                             <td style="padding: 8px">

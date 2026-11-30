@@ -272,3 +272,78 @@ textarea {
   max-width: 46ch;
   font-size: 14px;
 }
+
+/* ---- the review map (A13) ------------------------------------------------------- */
+
+/* Each marker is a Leaflet `divIcon` whose content is a real button, so a keyboard can reach
+   it. The shape is the design system's pin; it is redrawn here rather than reused because the
+   design system's `.map-pin` positions itself with `left`/`top`, which is how the static
+   mockups place theirs and is wrong inside a marker pane that positions its own children. */
+.leaflet-pin {
+  display: block;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2.5px solid #fff;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  box-shadow: 0 2px 6px rgba(52, 42, 32, 0.28);
+  cursor: pointer;
+  background: var(--sage);
+}
+.pin-valid.leaflet-pin { background: var(--sage); }
+.pin-duplicate.leaflet-pin { background: var(--ochre); }
+.pin-invalid.leaflet-pin { background: var(--clay); }
+.pin-promoted.leaflet-pin { background: #7d9ab3; }
+.pin-rejected.leaflet-pin { background: var(--ink-3); }
+
+.leaflet-pin:hover {
+  filter: brightness(0.92);
+}
+.leaflet-pin.is-selected {
+  outline: 3px solid var(--clay);
+  outline-offset: 2px;
+}
+.leaflet-pin:focus-visible {
+  outline: 3px solid var(--sage-ink);
+  outline-offset: 3px;
+}
+
+/* A fingertip is bigger than 16 px: the hit area grows through a transparent overlay rather
+   than by making the mark larger. */
+.pin-wrap::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+
+.leaflet-container {
+  font-family: var(--sans);
+  background: var(--sand-2);
+}
+.leaflet-control-zoom {
+  border: 0;
+  border-radius: var(--r-ctl);
+  overflow: hidden;
+  box-shadow: var(--sh-2);
+}
+.leaflet-control-zoom a,
+.leaflet-control-attribution {
+  background: rgba(255, 253, 249, 0.94);
+  color: var(--ink-2);
+}
+.leaflet-control-zoom a:hover {
+  background: var(--sand-2);
+  color: var(--ink);
+}
+.leaflet-control-attribution {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+/* The selected row in the candidate table, kept in step with the map's selected pin. */
+tr.is-focused td {
+  background: var(--clay-soft);
+}

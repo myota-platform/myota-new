@@ -98,6 +98,16 @@ pub struct ConflationView {
     pub resolution: String,
     /// The components that produced the score, so a reviewer sees why.
     pub reason: Value,
+    /// The imported feature's centroid, as a GeoJSON Point — the near end of the proposed
+    /// match. Carried here rather than joined from the candidates page on the client: a run
+    /// can stage more candidates than one page holds, and a map that drew lines only for the
+    /// candidates it happened to have paginated would be quietly wrong about the rest.
+    pub candidate_centroid: Option<Value>,
+    /// The matched entity's centroid, when it still has one. The public entity read refuses an
+    /// unpublished entity, so the review screen cannot fetch this itself.
+    pub entity_centroid: Option<Value>,
+    /// The matched entity's name, so a reviewer sees *which* place without a second request.
+    pub entity_name: Option<String>,
 }
 
 /// An error row.

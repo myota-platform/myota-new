@@ -717,6 +717,10 @@ async fn list_conflations(
         .as_deref()
         .filter(|value| matches!(*value, "new" | "merge" | "skip" | "unresolved"));
 
+    // The two centroids and the name come with the row because the review map needs them: the
+    // candidate's from the payload the validator wrote, the entity's from the table. Without
+    // them a reviewer sees "0.93" and two ids, and the whole point of the screen is that a
+    // proposed match can be looked at.
     let rows = sqlx::query_as::<
         _,
         (
@@ -727,14 +731,23 @@ async fn list_conflations(
             String,
             serde_json::Value,
             chrono::DateTime<Utc>,
+            Option<serde_json::Value>,
+            Option<serde_json::Value>,
+            Option<String>,
         ),
     >(
-        "SELECT id, candidate_id, entity_id, score::float8, resolution, reason, created_at
-           FROM conflation_candidate
-          WHERE run_id = $1
-            AND ($2::text IS NULL OR resolution = $2)
-            AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4))
-          ORDER BY created_at, id
+        "SELECT cc.id, cc.candidate_id, cc.entity_id, cc.score::float8, cc.resolution,
+                cc.reason, cc.created_at,
+                c.payload -> 'centroid' AS candidate_centroid,
+                ST_AsGeoJSON(e.centroid)::jsonb AS entity_centroid,
+                e.name AS entity_name
+           FROM conflation_candidate cc
+           LEFT JOIN import_candidate c ON c.id = cc.candidate_id
+           LEFT JOIN entity e ON e.id = cc.entity_id
+          WHERE cc.run_id = $1
+            AND ($2::text IS NULL OR cc.resolution = $2)
+            AND ($3::timestamptz IS NULL OR (cc.created_at, cc.id) > ($3, $4))
+          ORDER BY cc.created_at, cc.id
           LIMIT $5",
     )
     .bind(run_id)
@@ -750,8 +763,21 @@ async fn list_conflations(
     let keep = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut items = Vec::new();
     let mut next_cursor = None;
-    for (index, (id, candidate_id, entity_id, score, resolution, reason, created_at)) in
-        rows.into_iter().enumerate()
+    for (
+        index,
+        (
+            id,
+            candidate_id,
+            entity_id,
+            score,
+            resolution,
+            reason,
+            created_at,
+            candidate_centroid,
+            entity_centroid,
+            entity_name,
+        ),
+    ) in rows.into_iter().enumerate()
     {
         if index == keep {
             break;
@@ -763,6 +789,9 @@ async fn list_conflations(
             score,
             resolution,
             reason,
+            candidate_centroid,
+            entity_centroid,
+            entity_name,
         });
         if index + 1 == keep && has_next {
             next_cursor = Some(encode_cursor(created_at, id));
@@ -829,11 +858,36 @@ async fn resolve_conflation(
         ));
     }
 
-    let updated = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>, f64, String, serde_json::Value)>(
-        "UPDATE conflation_candidate
-            SET resolution = $3, entity_id = $4, updated_at = now()
-          WHERE run_id = $1 AND candidate_id = $2
-          RETURNING id, candidate_id, entity_id, score::float8, resolution, reason",
+    // The decision's answer is the same shape as a row of the list, including the two
+    // centroids: the review map redraws from this response, and a row that came back without
+    // them would drop its line until the page was reloaded.
+    let updated = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            Uuid,
+            Option<Uuid>,
+            f64,
+            String,
+            serde_json::Value,
+            Option<serde_json::Value>,
+            Option<serde_json::Value>,
+            Option<String>,
+        ),
+    >(
+        "WITH decided AS (
+             UPDATE conflation_candidate
+                SET resolution = $3, entity_id = $4, updated_at = now()
+              WHERE run_id = $1 AND candidate_id = $2
+              RETURNING id, candidate_id, entity_id, score, resolution, reason
+         )
+         SELECT d.id, d.candidate_id, d.entity_id, d.score::float8, d.resolution, d.reason,
+                c.payload -> 'centroid' AS candidate_centroid,
+                ST_AsGeoJSON(e.centroid)::jsonb AS entity_centroid,
+                e.name AS entity_name
+           FROM decided d
+           LEFT JOIN import_candidate c ON c.id = d.candidate_id
+           LEFT JOIN entity e ON e.id = d.entity_id",
     )
     .bind(run_id)
     .bind(candidate_id)
@@ -880,6 +934,9 @@ async fn resolve_conflation(
         score: updated.3,
         resolution: updated.4,
         reason: updated.5,
+        candidate_centroid: updated.6,
+        entity_centroid: updated.7,
+        entity_name: updated.8,
     })
     .into_response())
 }

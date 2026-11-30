@@ -5358,8 +5358,9 @@ paths:
     get:
       operationId: geodata.imports.listConflations
       summary: List conflation candidates
-      description: Each row is a proposed match between an imported feature and an existing entity, with a score and the reasons
-        for it. `unresolved` rows are the ones a reviewer must decide before the run can publish.
+      description: |-
+        Each row is a proposed match between an imported feature and an existing entity, with a score and the reasons for it. `unresolved` rows are the ones a reviewer must decide before the run can publish.
+        Both centroids and the matched entity's name travel with the row so the review map can draw the proposed match — a line from where the feature would land to where the entity already is. The public entity read refuses an unpublished entity, which is most of what a review is about, so the screen cannot fetch the far end itself.
       tags:
       - imports
       security:
@@ -5401,6 +5402,17 @@ paths:
                   reason:
                     nameSimilarity: 0.97
                     centroidDistanceMetres: 214
+                  candidateCentroid:
+                    type: Point
+                    coordinates:
+                    - -8.2151
+                    - 41.7342
+                  entityCentroid:
+                    type: Point
+                    coordinates:
+                    - -8.2167
+                    - 41.7333
+                  entityName: Parque Nacional da Peneda-Gerês
                 nextCursor: null
         '401':
           $ref: '#/components/responses/ProblemUnauthorized'
@@ -10417,6 +10429,16 @@ components:
         reason:
           type: object
           additionalProperties: true
+        candidateCentroid:
+          $ref: '#/components/schemas/GeoJsonGeometry'
+        entityCentroid:
+          $ref: '#/components/schemas/GeoJsonGeometry'
+        entityName:
+          type:
+          - string
+          - 'null'
+          description: The matched entity's name, so a reviewer sees which place a proposed match is about without a second
+            request. Absent when the row names no entity, or the entity was deleted after the row was written.
     ConflationPage:
       allOf:
       - $ref: '#/components/schemas/CursorPage'

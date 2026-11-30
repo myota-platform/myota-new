@@ -516,6 +516,20 @@ async fn a_plausible_match_must_be_decided_before_the_run_publishes() {
         "a plausible match is proposed: {conflations}"
     );
     assert_eq!(rows[0]["resolution"], "unresolved");
+    // The two ends of the proposed match travel with the row, because the review map draws a
+    // line between them and the public entity read refuses an entity that is not published.
+    assert_eq!(
+        rows[0]["candidateCentroid"]["type"], "Point",
+        "the imported feature's centroid: {conflations}"
+    );
+    assert_eq!(
+        rows[0]["entityCentroid"]["type"], "Point",
+        "the matched entity's centroid: {conflations}"
+    );
+    assert_eq!(
+        rows[0]["entityName"], "Summit 0",
+        "the matched entity's name: {conflations}"
+    );
     let candidate_id = rows[0]["candidateId"]
         .as_str()
         .expect("a candidate")
@@ -550,6 +564,10 @@ async fn a_plausible_match_must_be_decided_before_the_run_publishes() {
         .await;
     assert_eq!(status, StatusCode::OK, "{resolved}");
     assert_eq!(resolved["resolution"], "merge");
+    // The decision's answer carries the same shape as a list row, so the map can redraw from
+    // it without a refetch.
+    assert_eq!(resolved["entityCentroid"]["type"], "Point", "{resolved}");
+    assert_eq!(resolved["entityName"], "Summit 0", "{resolved}");
 
     let (status, _, _) = harness
         .send(
