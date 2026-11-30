@@ -315,7 +315,7 @@ onMounted(() => load())
                   </span>
                 </td>
                 <td style="padding: 12px 8px">
-                  <span v-if="account.primaryCallsign" class="scope">
+                  <span v-if="account.primaryCallsign" class="chip">
                     {{ account.primaryCallsign }}
                   </span>
                   <span v-else class="tiny">none</span>
@@ -392,7 +392,7 @@ onMounted(() => load())
                           :key="note.id"
                           style="margin-bottom: 6px"
                         >
-                          <span class="scope">{{ note.template }}</span>
+                          <span class="chip">{{ note.template }}</span>
                           <span class="tiny">{{ note.status }}</span>
                           <span class="tiny"> · queued {{ when(note.createdAt) }}</span>
                           <span v-if="note.sentAt" class="tiny">
@@ -441,7 +441,7 @@ onMounted(() => load())
                                 callsign.status === 'UNVERIFIED' ? 'Awaiting review' : callsign.status
                               }}
                             </span>
-                            <span v-if="callsign.primary" class="scope">primary</span>
+                            <span v-if="callsign.primary" class="chip">primary</span>
                             <span v-if="callsign.validTo" class="tiny">
                               licence valid to {{ dateOnly(callsign.validTo) }}
                             </span>

@@ -15,7 +15,9 @@
 // Freshness prompts appear only where the API asks for them: publishing and archiving.
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ApiError, api } from '../api.js'
+import CategoryPicker from '../components/CategoryPicker.vue'
 import ReauthDialog from '../components/ReauthDialog.vue'
+import { asEntityTypeSet, knownCategories } from '../categories.js'
 import { useReauth } from '../useReauth.js'
 
 const loading = ref(true)
@@ -36,7 +38,13 @@ const tab = ref('overview')
 const reauth = useReauth()
 
 /** The new-programme form. */
-const creating = reactive({ open: false, busy: false, error: null, slug: '', name: '', defaultEntityType: '', entityTypes: 'summit:Summit' })
+const creating = reactive({ open: false, busy: false, error: null, slug: '', name: '', defaultEntityType: '', entityTypes: [] })
+
+/** The categories this screen offers: the vocabulary, never a typed code. */
+const vocabulary = computed(() => knownCategories(programmes.value))
+
+/** Changing a live programme's category set. */
+const categories = reactive({ busy: false, error: null })
 
 /** The new-content form. */
 const contentForm = reactive({ open: false, busy: false, error: null, kind: 'rules', locale: 'en', bodyMarkdown: '' })
@@ -47,7 +55,10 @@ const draftForm = reactive({ open: false, busy: false, error: null, rules: '{\n 
 /** A rejection's reason, which is recorded. */
 const rejection = reactive({ draftId: null, reason: '', busy: false, error: null })
 
-const categories = computed(() => detail.programme?.entityTypes ?? [])
+const acceptedCategories = computed(() => detail.programme?.entityTypes ?? [])
+
+/** The category a programme falls back to. It cannot be removed while it is the default. */
+const defaultCategoryCode = computed(() => detail.programme?.defaultEntityType ?? '')
 
 async function load() {
   loading.value = true
@@ -73,12 +84,22 @@ async function open(programme) {
     return
   }
   selected.value = programme.id
+  await loadDetail(programme, { resetTab: true })
+}
+
+/**
+ * Loads the panel for one programme.
+ *
+ * `resetTab` is false for a reload after a change: publishing a policy from the Rules tab
+ * should leave the reader on the Rules tab, not throw them back to the overview.
+ */
+async function loadDetail(programme, { resetTab }) {
   detail.programme = programme
   detail.content = []
   detail.drafts = []
   detail.error = null
   detail.loading = true
-  tab.value = 'overview'
+  if (resetTab) tab.value = 'overview'
   try {
     const [content, drafts] = await Promise.all([
       api(`/v1/programmes/${programme.slug}/content`),
@@ -93,30 +114,34 @@ async function open(programme) {
   }
 }
 
+/**
+ * Reloads the list and the open panel, keeping it open.
+ *
+ * The first version called `open(programme)`, which is a *toggle*: every change after a
+ * publish or an archive closed the panel the operator was working in. Order matters too —
+ * the list is refreshed first, so the panel is built from the programme as it now is.
+ */
 async function reloadSelected() {
   if (!selected.value) return
-  const programme = programmes.value.find((item) => item.id === selected.value)
-  if (programme) await open(programme)
   await load()
+  const programme = programmes.value.find((item) => item.id === selected.value)
+  if (programme) await loadDetail(programme, { resetTab: false })
+  else selected.value = null
 }
 
-/** Parses `code:Label` lines into the entity-type set the API takes. */
-function parseEntityTypes(text) {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [code, label] = line.split(':')
-      return { code: (code ?? '').trim(), label: (label ?? code ?? '').trim() }
-    })
+/** Keeps the default inside the set: removing it from the create form falls back to the first. */
+function chooseCategories(next) {
+  creating.entityTypes = next
+  if (!next.some((entry) => entry.code === creating.defaultEntityType)) {
+    creating.defaultEntityType = next[0]?.code ?? ''
+  }
 }
 
 async function createProgramme() {
   creating.error = null
-  const entityTypes = parseEntityTypes(creating.entityTypes)
+  const entityTypes = asEntityTypeSet(creating.entityTypes)
   if (!entityTypes.length) {
-    creating.error = 'Add at least one category, one per line, as `code:Label`.'
+    creating.error = 'Choose at least one category.'
     return
   }
   creating.busy = true
@@ -126,7 +151,7 @@ async function createProgramme() {
       body: {
         slug: creating.slug.trim(),
         name: creating.name.trim(),
-        defaultEntityType: creating.defaultEntityType.trim() || entityTypes[0].code,
+        defaultEntityType: creating.defaultEntityType || entityTypes[0].code,
         entityTypes,
       },
     })
@@ -134,6 +159,7 @@ async function createProgramme() {
     creating.slug = ''
     creating.name = ''
     creating.defaultEntityType = ''
+    creating.entityTypes = []
     await load()
     await open(programme)
   } catch (cause) {
@@ -165,6 +191,35 @@ async function archiveProgramme() {
     () => api(`/v1/admin/programmes/${programme.id}/archive`, { method: 'POST' }),
     `Archiving ${programme.name}`,
   )
+  if (done) await reloadSelected()
+}
+
+/**
+ * Replaces the programme's whole category set.
+ *
+ * `PUT`, because the API replaces: a removed category stops being valid for new entities
+ * and the remaining ones keep their own geometry policy. Everything travels on every
+ * change, which is also why the picker emits the whole array rather than a delta.
+ *
+ * The server refuses an empty set and refuses removing the default category; the picker
+ * already prevents both, and the guard here is for the case where it did not.
+ */
+async function replaceCategories(next) {
+  categories.error = null
+  if (!next.length) {
+    categories.error = 'A programme needs at least one category.'
+    return
+  }
+  categories.busy = true
+  const done = await reauth.run(
+    () =>
+      api(`/v1/admin/programmes/${detail.programme.id}/entity-types`, {
+        method: 'PUT',
+        body: { entityTypes: asEntityTypeSet(next) },
+      }),
+    `Changing the categories of ${detail.programme.name}`,
+  )
+  categories.busy = false
   if (done) await reloadSelected()
 }
 
@@ -314,14 +369,25 @@ onMounted(() => load())
             <input id="new-name" v-model="creating.name" class="inp" required minlength="2" maxlength="120" />
           </div>
           <div class="field" style="margin: 0">
-            <label for="new-types">Categories</label>
-            <textarea id="new-types" v-model="creating.entityTypes" class="inp" rows="3"></textarea>
-            <p class="hint">One per line, as <code>code:Label</code> — e.g. <code>summit:Summit</code>.</p>
+            <CategoryPicker
+              :model-value="creating.entityTypes"
+              :available="vocabulary"
+              legend="Categories the programme accepts"
+              @update:model-value="chooseCategories"
+            />
+            <p v-if="!vocabulary.length" class="hint">
+              No category vocabulary could be loaded, so there is nothing to choose from yet.
+            </p>
           </div>
           <div class="field" style="margin: 0">
             <label for="new-default">Default category</label>
-            <input id="new-default" v-model="creating.defaultEntityType" class="inp" placeholder="summit" />
-            <p class="hint">Which category a submission defaults to. Must be one of the categories above.</p>
+            <select id="new-default" v-model="creating.defaultEntityType" class="sel">
+              <option value="" disabled>Choose a category…</option>
+              <option v-for="entry in creating.entityTypes" :key="entry.code" :value="entry.code">
+                {{ entry.label }} ({{ entry.code }})
+              </option>
+            </select>
+            <p class="hint">Which category a submission defaults to. Must be one of the chosen categories.</p>
           </div>
           <p v-if="creating.error" class="alert" role="alert" style="margin: 0">{{ creating.error }}</p>
           <button class="go" type="submit" :disabled="creating.busy">
@@ -357,8 +423,10 @@ onMounted(() => load())
                   </span>
                 </td>
                 <td style="padding: 12px 8px">
-                  <span v-for="type in programme.entityTypes" :key="type.code" class="scope">
-                    {{ type.code }}
+                  <span class="chips">
+                    <span v-for="type in programme.entityTypes" :key="type.code" class="chip">
+                      {{ type.code }}
+                    </span>
                   </span>
                 </td>
                 <td style="padding: 12px 8px">{{ when(programme.publishedAt) }}</td>
@@ -396,7 +464,7 @@ onMounted(() => load())
                     <!-- ── overview ────────────────────────────────────────── -->
                     <section v-if="tab === 'overview'" style="display: grid; gap: 18px; margin-top: 14px">
                       <p class="tiny" style="margin: 0">
-                        {{ categories.length }} categories · default
+                        {{ acceptedCategories.length }} categories · default
                         <code>{{ detail.programme?.defaultEntityType || '—' }}</code>
                         <span v-if="detail.programme?.archivedAt">
                           · archived {{ when(detail.programme.archivedAt) }}
@@ -424,6 +492,30 @@ onMounted(() => load())
                           re-categorised, and participants no longer see them.
                         </span>
                       </div>
+
+                      <div class="card" style="padding: 16px 20px">
+                        <CategoryPicker
+                          :model-value="acceptedCategories"
+                          :available="vocabulary"
+                          :default-code="defaultCategoryCode"
+                          :disabled="detail.programme?.status === 'archived' || categories.busy"
+                          legend="Categories this programme accepts"
+                          @update:model-value="replaceCategories"
+                        />
+                        <p v-if="categories.busy" class="tiny" style="margin: 10px 0 0">
+                          Saving the category set…
+                        </p>
+                        <p v-if="categories.error" class="alert" role="alert" style="margin: 10px 0 0">
+                          {{ categories.error }}
+                        </p>
+                        <p class="tiny" style="margin: 12px 0 0">
+                          A category removed here stops being valid for <em>new</em> entities;
+                          the ones already carrying it keep it. The default category cannot be
+                          removed. The list is the vocabulary this installation knows — the
+                          managed catalogue (A9, #38) will replace it.
+                        </p>
+                      </div>
+
                       <p v-if="detail.programme?.status === 'draft'" class="tiny" style="margin: 0">
                         Publishing emits <code>core.programme.published.v1</code>, which is how
                         <code>geodata</code> and <code>activity</code> learn to accept
@@ -591,7 +683,7 @@ onMounted(() => load())
                         <div class="card-body" style="padding: 14px 16px">
                           <div style="display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap">
                             <strong>{{ item.kind }}</strong>
-                            <span class="scope">{{ item.locale }}</span>
+                            <span class="chip">{{ item.locale }}</span>
                             <span :class="['badge', item.status === 'published' ? 'badge-active' : 'badge-idle']">
                               {{ item.status }}
                             </span>

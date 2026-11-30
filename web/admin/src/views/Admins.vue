@@ -24,6 +24,10 @@ const items = ref([])
 const nextCursor = ref(null)
 const roles = ref([])
 
+/** Every programme, so a grant names one instead of taking an id typed from memory. */
+const programmes = ref([])
+const programmesError = ref(null)
+
 const filters = reactive({ q: '', mfa: '', role: '' })
 
 /** The account whose detail is open. */
@@ -71,6 +75,31 @@ async function loadRoles() {
     // The catalogue is a convenience for the grant form; without it the form still works
     // by typing a code, rather than the screen disappearing.
   }
+}
+
+/**
+ * Loads the programmes for the grant form.
+ *
+ * The same catalogue the programme screens read. An administrator holding
+ * `programmes.manage` sees drafts and archived programmes here too; one who does not sees
+ * the active ones, which is exactly what they may grant against. A failure is reported
+ * rather than hidden: without the list a programme-scoped grant cannot be made at all, and
+ * a silent empty drop-down would look like "there are no programmes".
+ */
+async function loadProgrammes() {
+  programmesError.value = null
+  try {
+    const page = await api('/v1/programmes?limit=100')
+    programmes.value = page.items
+  } catch (cause) {
+    programmesError.value = cause.message ?? 'The programmes could not be loaded.'
+  }
+}
+
+/** The name for a programme id, or a short id when the list does not carry it. */
+function programmeName(programmeId) {
+  const match = programmes.value.find((programme) => programme.id === programmeId)
+  return match ? match.name : `${programmeId.slice(0, 8)}…`
 }
 
 async function openDetail(account) {
@@ -212,7 +241,7 @@ function when(value) {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadRoles()])
+  await Promise.all([load(), loadRoles(), loadProgrammes()])
 })
 </script>
 
@@ -318,8 +347,10 @@ onMounted(async () => {
                   {{ account.mfa === 'enrolled' ? 'Enrolled' : 'None' }}
                 </td>
                 <td style="padding: 12px 8px">
-                  <span v-for="role in account.roles" :key="role.id" class="scope">
-                    {{ role.roleCode }}
+                  <span class="chips">
+                    <span v-for="role in account.roles" :key="role.id" class="chip">
+                      {{ role.roleCode }}
+                    </span>
                   </span>
                   <span v-if="!account.roles.length" class="tiny">none</span>
                 </td>
@@ -346,7 +377,7 @@ onMounted(async () => {
                     <section>
                       <h3 style="margin: 0 0 6px; font-size: 15px">Effective scopes</h3>
                       <div style="display: flex; flex-wrap: wrap; gap: 6px">
-                        <span v-for="scope in detail.scopes?.scopes" :key="scope" class="scope">
+                        <span v-for="scope in detail.scopes?.scopes" :key="scope" class="chip">
                           {{ scope }}
                         </span>
                         <span v-if="!detail.scopes?.scopes?.length" class="tiny">none</span>
@@ -361,9 +392,9 @@ onMounted(async () => {
                           :key="grantItem.id"
                           style="margin-bottom: 6px"
                         >
-                          <span class="scope">{{ grantItem.roleCode }}</span>
+                          <span class="chip">{{ grantItem.roleCode }}</span>
                           <span v-if="grantItem.programmeId" class="tiny">
-                            · programme {{ grantItem.programmeId.slice(0, 8) }}…
+                            · {{ programmeName(grantItem.programmeId) }}
                           </span>
                           <button
                             class="go go-quiet"
@@ -398,21 +429,37 @@ onMounted(async () => {
                         </div>
                         <div>
                           <label class="sr-only" :for="`grant-programme-${account.id}`">
-                            Programme id
+                            Programme (optional)
                           </label>
-                          <input
+                          <select
                             :id="`grant-programme-${account.id}`"
                             v-model="grantForm.programmeId"
-                            class="inp"
-                            placeholder="Programme id (optional)"
+                            class="sel"
                             style="width: 230px"
-                          />
+                          >
+                            <option value="">Not programme-specific</option>
+                            <option
+                              v-for="programme in programmes"
+                              :key="programme.id"
+                              :value="programme.id"
+                            >
+                              {{ programme.name }} · {{ programme.status }}
+                            </option>
+                          </select>
                         </div>
                         <button class="go" type="submit" :disabled="!grantForm.roleCode">Grant</button>
                       </form>
                       <p class="tiny" style="margin: 6px 0 0">
                         A grant is refused unless every scope the role carries is one you hold
                         yourself, for the same programme.
+                      </p>
+                      <p v-if="programmesError" class="alert" role="alert" style="margin: 8px 0 0">
+                        {{ programmesError }} A programme-scoped grant cannot be made until the
+                        list loads.
+                      </p>
+                      <p v-else-if="!programmes.length" class="tiny" style="margin: 6px 0 0">
+                        No programmes exist yet, so only grants that are not programme-specific
+                        can be made.
                       </p>
                     </section>
 
@@ -423,7 +470,7 @@ onMounted(async () => {
                           <span class="tiny">{{ row.userAgent || 'unknown browser' }}</span>
                           <span class="tiny"> · {{ row.remoteAddr || 'unknown address' }}</span>
                           <span class="tiny"> · last used {{ when(row.lastSeenAt) }}</span>
-                          <span v-if="row.current" class="scope" style="margin-left: 8px">
+                          <span v-if="row.current" class="chip" style="margin-left: 8px">
                             this session
                           </span>
                           <button
