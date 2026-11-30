@@ -891,3 +891,74 @@ async fn the_fake_core_answers_the_shapes_the_service_expects() {
     assert_eq!(jwks["keys"][0]["crv"], "Ed25519");
     assert!(jwks["keys"][0]["kid"].is_string());
 }
+
+#[tokio::test]
+async fn a_source_needs_a_licence_and_a_credit_line() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let admin = harness.admin();
+
+    let (status, _, problem) = harness
+        .send(
+            "POST",
+            "/v1/admin/sources",
+            Some(json!({
+                "name": "No licence",
+                "adapter": "GOVERNMENT_GIS",
+                "defaultFormat": "geojson",
+                "licence": "",
+                "attribution": "Somebody",
+            })),
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("licence"),
+        "{problem}"
+    );
+
+    let (status, _, source) = harness
+        .send(
+            "POST",
+            "/v1/admin/sources",
+            Some(json!({
+                "name": "Protected Planet",
+                "adapter": "GOVERNMENT_GIS",
+                "defaultFormat": "geojson",
+                "licence": "CC-BY-4.0",
+                "attribution": "UNEP-WCMC",
+            })),
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{source}");
+    assert_eq!(source["defaultFormat"], "geojson");
+
+    // A name is how a source is cited, so it is unique.
+    let (status, _, problem) = harness
+        .send(
+            "POST",
+            "/v1/admin/sources",
+            Some(json!({
+                "name": "Protected Planet",
+                "adapter": "OSM",
+                "defaultFormat": "osm_pbf",
+                "licence": "ODbL",
+                "attribution": "OpenStreetMap",
+            })),
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+
+    let (status, _, page) = harness
+        .send("GET", "/v1/admin/sources", None, Some(&admin.token))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["items"].as_array().expect("items").len(), 1);
+}
