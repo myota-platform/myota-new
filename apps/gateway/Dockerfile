@@ -23,10 +23,15 @@ ENV CGO_ENABLED=0 \
     GOOS=linux \
     GOFLAGS=-mod=readonly
 
+# The repository's layout is kept rather than flattened, because the module reaches the
+# shared token verifier through a `replace` with a relative path (`../../libs/session/go`).
+# A flattened build has no such path and `go mod download` fails — which is how this was
+# found: locally the path exists, and only the image build says otherwise.
+COPY apps/gateway/go.* ./apps/gateway/
+COPY libs/session/go/ ./libs/session/go/
+
+WORKDIR /src/apps/gateway
 # Dependencies first, so a source edit does not re-download the module graph.
-# `go.*` rather than `go.mod go.sum`: a service with no dependencies has no go.sum,
-# and a COPY of a file that does not exist fails the build.
-COPY apps/gateway/go.* ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
