@@ -79,7 +79,7 @@ api:
 # names the wrong image, or describes a service with no Dockerfile.
 images:
   activity: ghcr.io/myota-platform/myota-new-activity@sha256:09c6eafbf7edcadb1c364f9a26754346d8cfaf915389ab2e67343c8b029760fe
-  admin-web: ghcr.io/myota-platform/myota-new-admin-web@sha256:cc6c1ef91426678dc66c1e44e99ef1b80bc80d7338988d23889b0d725a411cdd
+  admin-web: ghcr.io/myota-platform/myota-new-admin-web@sha256:d61d8bc1e55812991ef5c7d2a867596c30bf4fabe26fd55a4e0d0cddf89c7a04
   core: ghcr.io/myota-platform/myota-new-core@sha256:a45448a88cfdfc174a4d28a12dda88be030efba2a0a3b5036cf7b79c95c96b77
   gateway: ghcr.io/myota-platform/myota-new-gateway@sha256:a98b1b22573b66ad0dce6e32206bf755d5168777a32227496e0de1c8370b1730
   geodata: ghcr.io/myota-platform/myota-new-geodata@sha256:44a184a704e4a1f8491e678e72d73151ed4a2bceb9b8cdccbe9009cb424b4842
