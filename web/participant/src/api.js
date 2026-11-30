@@ -118,7 +118,10 @@ export async function refresh() {
  * The retry is exactly one, and only after a refresh succeeded — otherwise a dead session
  * would be retried against an endpoint that will keep refusing it.
  */
-export async function api(path, { method = 'GET', body, headers = {}, retry = true } = {}) {
+export async function api(
+  path,
+  { method = 'GET', body, headers = {}, retry = true, signal } = {},
+) {
   const request = {
     method,
     credentials: 'same-origin',
@@ -130,17 +133,25 @@ export async function api(path, { method = 'GET', body, headers = {}, retry = tr
     },
   }
   if (body !== undefined) request.body = JSON.stringify(body)
+  // A screen that searches on every keystroke aborts the request it has just superseded.
+  // Without this the browser keeps the connection and the older answer can still land.
+  if (signal) request.signal = signal
 
   let response
   try {
     response = await fetch(`${API_BASE}${path}`, request)
   } catch (cause) {
+    // An aborted request is not an unreachable service. Wrapping it in `NetworkError` made a
+    // debounced search report "the catalogue could not be reached" on every superseded
+    // keystroke, which is both wrong and alarming — so the abort is rethrown as itself and
+    // the caller decides that a cancellation is silence.
+    if (cause?.name === 'AbortError') throw cause
     throw new NetworkError(cause)
   }
 
   if (response.status === 401 && retry) {
     const renewed = await refresh()
-    if (renewed) return api(path, { method, body, headers, retry: false })
+    if (renewed) return api(path, { method, body, headers, retry: false, signal })
     throw new Unauthorized()
   }
 

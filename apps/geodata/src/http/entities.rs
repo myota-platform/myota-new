@@ -83,6 +83,7 @@ struct EntityRow {
     centroid: Option<Value>,
     revision: i32,
     updated_at: DateTime<Utc>,
+    under_review: bool,
 }
 
 /// `GET /v1/entities`
@@ -152,7 +153,11 @@ async fn list_entities(
     let rows: Vec<EntityRow> = sqlx::query_as(
         "SELECT e.id, e.programme_id, e.entity_type_code, e.name, e.slug, e.status,
                 ST_AsGeoJSON(e.centroid)::jsonb AS centroid,
-                e.revision, e.updated_at
+                e.revision, e.updated_at,
+                COALESCE((SELECT r.decision FROM entity_review r
+                           WHERE r.entity_id = e.id
+                           ORDER BY r.decided_at DESC LIMIT 1) = 'needs_info', false)
+                    AS under_review
            FROM entity e
           WHERE e.status = $1
             AND ($2::uuid IS NULL OR e.programme_id = $2)
@@ -202,6 +207,7 @@ fn row_summary(row: &EntityRow) -> Value {
         "centroid": row.centroid,
         "revision": row.revision,
         "updatedAt": row.updated_at,
+        "underReview": row.under_review,
     })
 }
 
@@ -222,6 +228,7 @@ struct EntityDetailRow {
     revision: i32,
     updated_at: DateTime<Utc>,
     published_at: Option<DateTime<Utc>>,
+    under_review: bool,
 }
 
 /// `GET /v1/entities/{entityId}`
@@ -234,7 +241,11 @@ async fn read_entity(
                 ST_AsGeoJSON(e.centroid)::jsonb AS centroid,
                 ST_AsGeoJSON(e.geom)::jsonb AS geometry,
                 e.elevation_metres::float8 AS elevation_metres,
-                e.revision, e.updated_at, e.published_at
+                e.revision, e.updated_at, e.published_at,
+                COALESCE((SELECT r.decision FROM entity_review r
+                           WHERE r.entity_id = e.id
+                           ORDER BY r.decided_at DESC LIMIT 1) = 'needs_info', false)
+                    AS under_review
            FROM entity e
           WHERE e.id = $1 AND e.status = 'published'",
     )
@@ -289,6 +300,7 @@ async fn read_entity(
             .collect::<Vec<_>>(),
         "publishedAt": row.published_at,
         "updatedAt": row.updated_at,
+        "underReview": row.under_review,
         "attachments": attachments
             .into_iter()
             .map(|(id, kind, media_type, size_bytes, checksum, object_key)| json!({

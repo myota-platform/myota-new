@@ -28,6 +28,7 @@
   import Login from './screens/Login.svelte'
   import Map from './screens/Map.svelte'
   import NotFound from './screens/NotFound.svelte'
+  import Place from './screens/Place.svelte'
   import Recover from './screens/Recover.svelte'
   import Register from './screens/Register.svelte'
   import Reset from './screens/Reset.svelte'
@@ -40,6 +41,7 @@
     activate: Activate,
     awards: Awards,
     account: Account,
+    place: Place,
     login: Login,
     register: Register,
     'check-email': CheckEmail,
@@ -52,7 +54,15 @@
   }
 
   /** Screens that get the site header and the page column; the rest are auth cards. */
-  const CHROMED = new Set(['home', 'map', 'activate', 'awards', 'account', 'not-found'])
+  const CHROMED = new Set([
+    'home',
+    'map',
+    'activate',
+    'awards',
+    'account',
+    'place',
+    'not-found',
+  ])
 
   let where = $state(current())
   let trouble = $state(null)

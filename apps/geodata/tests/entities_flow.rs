@@ -462,6 +462,62 @@ async fn a_tile_outside_the_valid_grid_is_refused() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+// ── the review state ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_published_place_whose_latest_review_asked_for_more_is_flagged_not_hidden() {
+    let Some(h) = Harness::new().await else {
+        return;
+    };
+    let questioned = seed(&h.pool, "Dudosa", "dudosa", "published", -5.0, 36.0, None).await;
+    let settled = seed(&h.pool, "Clara", "clara", "published", -5.1, 36.1, None).await;
+
+    // Two reviews on the first one: a rejection and then a request for information. The
+    // latest one decides, so an older decision cannot keep the flag set forever.
+    sqlx::query(
+        "INSERT INTO entity_review (id, entity_id, reviewer_id, decision, decided_at)
+         VALUES (gen_random_uuid(), $1, gen_random_uuid(), 'needs_info', now() - interval '2 hours'),
+                (gen_random_uuid(), $1, gen_random_uuid(), 'needs_info', now())",
+    )
+    .bind(questioned)
+    .execute(&h.pool)
+    .await
+    .expect("recording reviews");
+    sqlx::query(
+        "INSERT INTO entity_review (id, entity_id, reviewer_id, decision, decided_at)
+         VALUES (gen_random_uuid(), $1, gen_random_uuid(), 'approve', now())",
+    )
+    .bind(settled)
+    .execute(&h.pool)
+    .await
+    .expect("recording a review");
+
+    let (status, _, body) = h.send("GET", "/v1/entities", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().expect("items");
+    let flag = |id: Uuid| {
+        items
+            .iter()
+            .find(|item| item["id"] == id.to_string())
+            .and_then(|item| item["underReview"].as_bool())
+    };
+    assert_eq!(
+        flag(questioned),
+        Some(true),
+        "the questioned record is flagged"
+    );
+    assert_eq!(flag(settled), Some(false), "an approved record is not");
+
+    // Flagged, not hidden: it is still in the public catalogue.
+    assert_eq!(items.len(), 2);
+
+    let (status, _, body) = h
+        .send("GET", &format!("/v1/entities/{questioned}"), None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["underReview"], true);
+}
+
 // ── detail ──────────────────────────────────────────────────────────────────
 
 #[tokio::test]

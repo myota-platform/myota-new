@@ -15,6 +15,9 @@ export const ROUTES = [
   { name: 'activate', path: '/activate', title: 'Activate', nav: true, requiresSession: true },
   { name: 'awards', path: '/awards', title: 'Awards', nav: true },
   { name: 'account', path: '/account', title: 'Account', requiresSession: true },
+  // A place is the one screen with a path segment that is a value rather than a word:
+  // `/place/<uuid>`, so a place can be linked, bookmarked and quoted in a mail.
+  { name: 'place', path: '/place', title: 'Place', param: 'id' },
 
   { name: 'login', path: '/login', title: 'Sign in' },
   { name: 'register', path: '/register', title: 'Create an account' },
@@ -55,8 +58,25 @@ function normalise(pathname) {
 export function match(pathname, search = '') {
   const path = normalise(pathname)
   const query = new URLSearchParams(search)
-  const route = ROUTES.find((candidate) => candidate.path === path) ?? NOT_FOUND
-  return { ...route, path, params: query }
+
+  for (const candidate of ROUTES) {
+    if (candidate.path === path) return { ...candidate, path, params: query }
+  }
+
+  // One segment below a route that declares a `param`. Only one level deep, and the value
+  // is left in the query object as well as in `route.value`, so a screen can read whichever
+  // reads better.
+  const [, head, tail, ...rest] = path.split('/')
+  if (tail && rest.length === 0) {
+    const parent = ROUTES.find(
+      (candidate) => candidate.param && candidate.path === `/${head}`,
+    )
+    if (parent && tail.length > 0) {
+      return { ...parent, path, params: query, value: decodeURIComponent(tail) }
+    }
+  }
+
+  return { ...NOT_FOUND, path, params: query }
 }
 
 /**

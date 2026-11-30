@@ -2309,6 +2309,16 @@ components:
         updatedAt:
           type: string
           format: date-time
+        underReview:
+          type: boolean
+          default: false
+          description: >-
+            The most recent review of this entity asked for more information, so
+            the record is not settled even though it is published. Derived from
+            `entity_review.decision = 'needs_info'`; a published place with an
+            unresolved question is drawn differently from one without, and never
+            hidden — the person planning a trip needs to know the boundary is
+            being questioned before they climb the hill, not after.
 
     EntityDetail:
       allOf:

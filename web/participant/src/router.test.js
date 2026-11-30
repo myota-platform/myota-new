@@ -35,6 +35,18 @@ describe('match', () => {
     expect(match('/login', '?next=%2Faccount').params.get('next')).toBe('/account')
   })
 
+  it('reads a place id from the path, and nothing deeper', () => {
+    const route = match('/place/8f3c1e00-0000-4000-8000-000000000001')
+    expect(route.name).toBe('place')
+    expect(route.value).toBe('8f3c1e00-0000-4000-8000-000000000001')
+    expect(match('/place').name).toBe('place')
+    expect(match('/place/a/b').name).toBe('not-found')
+  })
+
+  it('decodes a percent-encoded segment', () => {
+    expect(match('/place/a%20b').value).toBe('a b')
+  })
+
   it('marks exactly the screens that need a session', () => {
     const guarded = ROUTES.filter((route) => route.requiresSession).map((route) => route.name)
     expect(guarded.sort()).toEqual(['account', 'activate'])
