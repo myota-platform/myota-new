@@ -132,17 +132,32 @@ trusting an unauthenticated caller.
 
 There is no self-service admin registration, and there cannot be: enrolment needs a
 session and a session needs a confirmed factor. The first administrator is provisioned
-by whoever runs this:
+by whoever runs this, **inside a running `core` pod**:
 
 ```sh
-kubectl -n myota-test exec -i deploy/core -- ./core provision-admin \
+kubectl -n myota-test exec -i deploy/core -- /usr/local/bin/core provision-admin \
   --email admin@example.org --name "Administrator" --password-stdin <<< "$PASSWORD"
 ```
 
-It prints the TOTP secret, the `otpauth://` URI and ten recovery codes — once. The seed
-is stored encrypted (AES-256-GCM, key from `CORE_MFA_KEY_BASE64`) and the codes are
-stored hashed, so neither can be recovered from the database. `A2` replaces this with
-the admin-management endpoints.
+`/usr/local/bin/core` is the path; `./core` is not (the image's workdir is `/`). The
+password arrives on stdin rather than as an argument, because an argument is visible in
+`ps` and in a shell history.
+
+It prints the TOTP secret, the `otpauth://` URI and ten recovery codes — **once**. The
+seed is stored encrypted (AES-256-GCM, key from `CORE_MFA_KEY_BASE64`) and the codes are
+stored hashed, so neither can be recovered from the database. If they are lost, the only
+remedy is a second administrator resetting the factor; with no second administrator, that
+means running this tool again, which replaces the password and enrols a new factor.
+
+Prerequisites, in order — the tool writes to tables the migration creates and grants a
+role from the catalogue the baseline seeds:
+
+1. the namespace and its Secrets (`myota-core-db-credentials`, `myota-core-signing`);
+2. the databases, via the migration Job (`kubectl -n myota-test get job myota-migrate`);
+3. `core` running and ready, because the tool connects to the pooler.
+
+`A2` adds the admin-management endpoints; this tool remains the bootstrap, because the
+first administrator cannot be created by an endpoint that requires one.
 
 ## Tests
 
