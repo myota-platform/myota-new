@@ -289,6 +289,8 @@ palette or overrides a token.
   properties at the top of `style.css` are the contract — colour, radius, shadow,
   spacing. A new component uses those tokens and never invents a literal value;
   if a needed value is missing from the scale, add a token.
+- **A key is never typed.** A category code, a programme id, a role code is chosen from
+  a list; see §18.
 - **The visual grammar, stated so it can be checked:**
   - **no container borders** — cards, panels and controls separate by surface and
     radius, and sit apart by shadow. A 1 px `var(--line)` hairline is allowed
@@ -1048,6 +1050,67 @@ Each service owns exactly one database and no table appears in two of them (ADR-
 
 Full detail: [deploy/myota/README.md](deploy/myota/README.md),
 [data-model.md](docs/architecture/data-model.md).
+
+## 18. Never typed: a key is chosen from a list
+
+A value that is a key somewhere else is never a text field. A category code is the join
+between `core.programme_entity_type` and `geodata.entity_category`; a programme id is a
+UUID; a role code is a grant. Asking a person to remember one is how a typo becomes a
+second vocabulary word (`sumit`), a grant against nothing, or a 409 nobody can explain.
+The pattern is from A10 (#39), and it is the default for every identifier the console
+touches.
+
+| Ask | Do not ask |
+| --- | --- |
+| Which category does this programme accept? | `code:Label`, one per line |
+| Which programme is this grant for? | “Programme id (optional)” |
+| Which category is the default? | a code typed to match one above |
+
+### The rules
+
+- **The options come from the authoritative list**, not from the screen's memory of it.
+  Where the list lives is a separate question — the vocabulary in
+  `web/admin/src/categories.js` is a named seam until A9 (#38) gives it a table and an
+  endpoint — but the control never ships its own copy of the values.
+- **Show the label and the code.** `Summit (summit)` in a drop-down, `Summit summit ×` as
+  a chip. The label is for the person; the code is what the API takes, and an operator
+  who only ever sees labels cannot read a log or a support ticket.
+- **A set is chips plus one add control, and every change sends the whole set.**
+  `PUT …/entity-types` replaces; it is not a list of deltas. The component emits a **new
+  array** — a child that mutates the array it was given works until two screens share it.
+- **Prevent the refusal the server would give.** The server is still the boundary; the
+  screen disables the control and says why, so the person learns the rule instead of a
+  409. `CategoryPicker` refuses to remove the last category and refuses to remove the
+  default one, with the reason in the control's title.
+- **If the refusal names a remedy, the screen must offer it.** The API refuses to remove
+  the default category with “change the default before removing it”, and the first version
+  of the picker showed that sentence while offering no way to change the default — the
+  screen could not carry out its own advice. Advice a screen cannot act on is a dead end
+  with a polite message.
+- **A list that failed to load is stated, never rendered empty.** An empty drop-down reads
+  as “there are none”. `Admins.vue` says the programmes could not be loaded and that a
+  programme-scoped grant cannot be made until they do.
+- **Never render a raw identifier where a name exists.** A grant shows
+  `Summits on the Air`, not `9a4f2c68…`; a short id is the fallback for a name the list does
+  not carry, not the default.
+- **An interim source of options says so in the interface.** While A9 is open, the
+  category list is the starter vocabulary merged with the codes the loaded programmes use,
+  and the screen says that where the list is shown. A seam nobody can see becomes a
+  catalogue nobody maintains.
+
+### What it does not cover
+
+Fields that are genuinely content stay free text: a name, a description, markdown, a search
+box. The rule is about **keys** — values that must match a row somewhere else. A search
+field that accepts anything and matches it is doing its job; a category field that accepts
+anything is creating one.
+
+### How it is held
+
+Component tests drive the interface rather than the state: that no free-text field exists
+for the key, that choosing an option sends the whole set, that the two refusals happen
+before the request, and that a failed list is reported. `web/admin/src/components/` and
+`src/views/*.test.js` are the examples; the a11y gate in §7 runs over the result.
 
 ## Findings from rebuilding this design
 
