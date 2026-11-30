@@ -39,6 +39,10 @@
       "description": "Programmes, their public content pages, and their policy."
     },
     {
+      "name": "operations",
+      "description": "The platform's own state — queue depth, outbox lag, dead letters."
+    },
+    {
       "name": "categories",
       "description": "The category vocabulary. One code, one label — the join key between a programme's accepted categories in `myota_core` and an entity's category in `myota_geo`."
     },
@@ -2062,6 +2066,93 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/admin/operations": {
+      "get": {
+        "operationId": "core.adminOperations.read",
+        "summary": "The operational state of this service",
+        "description": "Accounts, callsigns, notifications, programmes and the service's own queue and\noutbox, in one read.\n\n`audit.read` rather than a scope of its own: this is the platform's own state,\nwhich is audit-grade read access — and the two roles that hold it are the two\nthat would be asked to diagnose a problem.\n\nEvery figure is a query. A number on an operations screen that is not a row\nsomewhere is a number nobody can act on.\n",
+        "tags": [
+          "operations"
+        ],
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoreOperations"
+                },
+                "example": {
+                  "service": "core",
+                  "generatedAt": "2026-11-30T12:00:00Z",
+                  "outbox": {
+                    "unpublished": 0,
+                    "oldestAgeSeconds": null
+                  },
+                  "jobs": [
+                    {
+                      "kind": "notification.send",
+                      "queued": 2,
+                      "leased": 1,
+                      "done": 143,
+                      "dead": 0
+                    }
+                  ],
+                  "deadLetters": {
+                    "count": 0,
+                    "recent": []
+                  },
+                  "domain": {
+                    "accounts": {
+                      "total": 1284,
+                      "active": 1201,
+                      "pending": 79,
+                      "closed": 4
+                    },
+                    "callsigns": {
+                      "awaitingVerification": 24,
+                      "oldestAgeSeconds": 345600
+                    },
+                    "notifications": {
+                      "queued": 2,
+                      "sent": 143,
+                      "failed": 0,
+                      "dead": 0
+                    },
+                    "suppressions": 1,
+                    "programmes": {
+                      "draft": 2,
+                      "active": 3,
+                      "archived": 1
+                    },
+                    "securityEvents": [
+                      {
+                        "type": "admin.sign_in_failed",
+                        "count": 4
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemUnauthorized"
+          },
+          "403": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemForbidden"
           }
         }
       }
@@ -7060,6 +7151,153 @@
                     "MultiLineString",
                     "MultiPolygon"
                   ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "CoreOperations": {
+        "allOf": [
+          {
+            "$ref": "../shared/components.yaml#/components/schemas/OperationsSnapshot"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "domain": {
+                "$ref": "#/components/schemas/CoreOperationsDomain"
+              }
+            }
+          }
+        ]
+      },
+      "CoreOperationsDomain": {
+        "type": "object",
+        "required": [
+          "accounts",
+          "callsigns",
+          "notifications",
+          "programmes"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "object",
+            "required": [
+              "total",
+              "active",
+              "pending",
+              "closed"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "closed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "callsigns": {
+            "type": "object",
+            "required": [
+              "awaitingVerification"
+            ],
+            "properties": {
+              "awaitingVerification": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "oldestAgeSeconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Age of the oldest undecided claim. A queue that only grows is how a participant finds out their callsign was never looked at."
+              }
+            }
+          },
+          "notifications": {
+            "type": "object",
+            "required": [
+              "queued",
+              "sent",
+              "failed",
+              "dead"
+            ],
+            "properties": {
+              "queued": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sent": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "dead": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "suppressions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Addresses that will not be mailed because they bounced."
+          },
+          "programmes": {
+            "type": "object",
+            "required": [
+              "draft",
+              "active",
+              "archived"
+            ],
+            "properties": {
+              "draft": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "active": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "archived": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "securityEvents": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "The last day, by type, most frequent first. Bounded generously on purpose: a top-ten would drop a rare type, and a rare new failure is the one worth seeing.",
+            "items": {
+              "type": "object",
+              "required": [
+                "type",
+                "count"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             }

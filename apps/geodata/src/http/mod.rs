@@ -96,6 +96,7 @@ async fn attach_peer(mut request: Request, next: axum::middleware::Next) -> Resp
 
 mod api;
 mod entities;
+mod operations;
 mod sources;
 
 /// Builds the router.
@@ -108,6 +109,7 @@ pub fn router(state: AppState) -> Router {
         .merge(api::routes())
         .merge(entities::routes())
         .merge(sources::routes())
+        .merge(operations::routes())
         // Bodies here are a few hundred bytes of JSON: an upload is a URL, not a file.
         // The limit is the service's own, because a service must not depend on a proxy for
         // its own memory safety.

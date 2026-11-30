@@ -1116,3 +1116,112 @@ async fn a_retirement_with_an_empty_json_body_is_a_no_op_not_a_parse_error() {
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{run}");
 }
+
+// ── the operations snapshot ───────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_catalogue_operations_snapshot_reports_what_is_waiting() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let admin = harness.admin();
+    let source = harness.source("geojson").await;
+    let snapshot = upload(&harness, &admin.token, source, &fixture(4, true)).await;
+    let run_id = start_run(&harness, &admin.token, source, snapshot).await;
+    drain(&harness).await;
+
+    let (status, _, body) = harness
+        .send(
+            "GET",
+            "/v1/admin/catalogue/operations",
+            None,
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["service"], "geodata", "{body}");
+
+    // The run this test created is in review, and its valid candidates are waiting for a
+    // decision — the depth and the age, because an age says whether anybody is working.
+    let domain = &body["domain"];
+    assert_eq!(domain["runs"]["byStatus"]["review"], 1, "{domain}");
+    assert_eq!(domain["runs"]["active"], 0, "nothing is mid-run: {domain}");
+    assert_eq!(domain["candidates"]["awaitingReview"], 4, "{domain}");
+    assert!(
+        domain["candidates"]["oldestAgeSeconds"].as_i64().is_some(),
+        "a waiting candidate has an age: {domain}"
+    );
+    assert_eq!(domain["conflations"]["unresolved"], 0, "{domain}");
+
+    // The recent runs name the one just processed.
+    let recent = domain["recentRuns"].as_array().expect("recentRuns");
+    assert_eq!(recent.len(), 1, "{recent:?}");
+    assert_eq!(recent[0]["id"], run_id.to_string(), "{recent:?}");
+    assert_eq!(recent[0]["status"], "review");
+
+    // The job table shows the preprocess job it ran.
+    let jobs = body["jobs"].as_array().expect("jobs");
+    let preprocess = jobs
+        .iter()
+        .find(|row| row["kind"] == "import.preprocess")
+        .expect("the preprocess job's kind");
+    assert_eq!(preprocess["done"], 1, "{preprocess}");
+    assert_eq!(preprocess["dead"], 0, "{preprocess}");
+
+    // A retired entity is counted separately from a published one.
+    let entity_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO entity (id, programme_id, entity_type_code, name, slug, status, geom, centroid, bbox, published_at)
+         VALUES ($1, $2, 'summit', 'Retired one', 'retired-one', 'published',
+                 ST_SetSRID(ST_MakePoint(-8.0, 41.0), 4326),
+                 ST_SetSRID(ST_MakePoint(-8.0, 41.0), 4326),
+                 ST_SetSRID(ST_MakeEnvelope(-8.01, 40.99, -7.99, 41.01), 4326), now())",
+    )
+    .bind(entity_id)
+    .bind(Uuid::new_v4())
+    .execute(&harness.pool)
+    .await
+    .expect("inserting an entity");
+    harness
+        .send(
+            "POST",
+            &format!("/v1/entities/{entity_id}/retire"),
+            None,
+            Some(&admin.token),
+        )
+        .await;
+
+    let (_, _, after) = harness
+        .send(
+            "GET",
+            "/v1/admin/catalogue/operations",
+            None,
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(after["domain"]["entities"]["retired"], 1, "{after}");
+}
+
+#[tokio::test]
+async fn the_operations_snapshot_needs_an_administrator() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+
+    let (status, _, _) = harness
+        .send("GET", "/v1/admin/catalogue/operations", None, None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // A participant token: the audience is wrong for every administrator route.
+    let participant = harness.participant();
+    let (status, _, body) = harness
+        .send(
+            "GET",
+            "/v1/admin/catalogue/operations",
+            None,
+            Some(&participant),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}

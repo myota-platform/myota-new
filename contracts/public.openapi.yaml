@@ -60,6 +60,8 @@ tags:
   description: The signed-in account — its profile, callsigns and inbox.
 - name: programmes
   description: Programmes, their public content pages, and their policy.
+- name: operations
+  description: The platform's own state — queue depth, outbox lag, dead letters.
 - name: categories
   description: The category vocabulary. One code, one label — the join key between a programme's accepted categories in `myota_core`
     and an entity's category in `myota_geo`.
@@ -77,6 +79,10 @@ tags:
   description: Resumable uploads, import runs, candidates, conflation and promotion. Administrator only.
 - name: sources
   description: Data providers, their snapshots and their schedules. Administrator only.
+- name: catalogue-operations
+  description: The catalogue's own state — imports in flight, the review queue, queue depth, outbox lag. Administrator only,
+    `audit.read`. A tag of its own rather than `operations`, because a tag is unique per service and merging two services'
+    operations into one playground group would hide which service answered.
 - name: tiles
   description: Vector tiles for the public map. Anonymous.
 - name: activations
@@ -1463,6 +1469,73 @@ paths:
                     - Polygon
                     - MultiPolygon
                   programmes: 1
+  /v1/admin/operations:
+    get:
+      operationId: core.adminOperations.read
+      summary: The operational state of this service
+      description: |
+        Accounts, callsigns, notifications, programmes and the service's own queue and
+        outbox, in one read.
+
+        `audit.read` rather than a scope of its own: this is the platform's own state,
+        which is audit-grade read access — and the two roles that hold it are the two
+        that would be asked to diagnose a problem.
+
+        Every figure is a query. A number on an operations screen that is not a row
+        somewhere is a number nobody can act on.
+      tags:
+      - operations
+      security:
+      - adminBearer: []
+      - adminSession: []
+      responses:
+        '200':
+          description: One snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreOperations'
+              example:
+                service: core
+                generatedAt: '2026-11-30T12:00:00Z'
+                outbox:
+                  unpublished: 0
+                  oldestAgeSeconds: null
+                jobs:
+                - kind: notification.send
+                  queued: 2
+                  leased: 1
+                  done: 143
+                  dead: 0
+                deadLetters:
+                  count: 0
+                  recent: []
+                domain:
+                  accounts:
+                    total: 1284
+                    active: 1201
+                    pending: 79
+                    closed: 4
+                  callsigns:
+                    awaitingVerification: 24
+                    oldestAgeSeconds: 345600
+                  notifications:
+                    queued: 2
+                    sent: 143
+                    failed: 0
+                    dead: 0
+                  suppressions: 1
+                  programmes:
+                    draft: 2
+                    active: 3
+                    archived: 1
+                  securityEvents:
+                  - type: admin.sign_in_failed
+                    count: 4
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
   /v1/admin/categories:
     get:
       operationId: core.adminCategories.list
@@ -5422,6 +5495,84 @@ paths:
           $ref: '#/components/responses/ProblemConflict'
         '422':
           $ref: '#/components/responses/ProblemUnprocessable'
+  /v1/admin/catalogue/operations:
+    get:
+      operationId: geodata.adminOperations.read
+      summary: The operational state of this service
+      description: |
+        Import runs, the review queue, the catalogue's size, and this service's own job
+        table and outbox.
+
+        The console asks `core` at `/v1/admin/operations` for the identity and notification
+        figures, and this path for the spatial ones. The two paths are distinct because one
+        route has one owner, and under `/v1/admin/` the gateway routes on three segments: a
+        path claimed by two services would be a path with no answer. Neither service can answer the other's question
+        either — no service reads another's database — so the platform's state is a merge of
+        per-service answers rather than a query over one.
+      tags:
+      - catalogue-operations
+      security:
+      - adminBearer: []
+      - adminSession: []
+      responses:
+        '200':
+          description: One snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeodataOperations'
+              example:
+                service: geodata
+                generatedAt: '2026-11-30T12:00:00Z'
+                outbox:
+                  unpublished: 0
+                  oldestAgeSeconds: null
+                jobs:
+                - kind: import.preprocess
+                  queued: 0
+                  leased: 0
+                  done: 4
+                  dead: 1
+                deadLetters:
+                  count: 1
+                  recent:
+                  - id: 6a1f0c3e-50b4-4a8e-9d37-2f7b8c1e5a44
+                    sourceTable: ops.job
+                    refId: 2f0b7c94-3a1d-4e58-8c6f-9b2a4d7e1c30
+                    reason: 'the job exhausted its attempts: storage refused'
+                    createdAt: '2026-11-30T11:02:00Z'
+                domain:
+                  runs:
+                    active: 1
+                    byStatus:
+                      review: 2
+                      published: 1
+                  candidates:
+                    awaitingReview: 24
+                    oldestAgeSeconds: 345600
+                  conflations:
+                    unresolved: 3
+                  entities:
+                    published: 812
+                    retired: 4
+                    draft: 0
+                    inReview: 0
+                  recentRuns:
+                  - id: 2f0b7c94-3a1d-4e58-8c6f-9b2a4d7e1c30
+                    programmeId: 9a4f2c68-5d1b-4e70-8a3f-6c2d9b1e5a47
+                    status: review
+                    stage: conflate
+                    counts:
+                      total: 27
+                      valid: 24
+                      invalid: 3
+                      merged: 0
+                      new: 24
+                    createdAt: '2026-11-30T10:40:00Z'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
   /v1/admin/sources:
     get:
       operationId: geodata.sources.list
@@ -7637,6 +7788,121 @@ components:
         message:
           type: string
           description: Human-readable text for the field.
+    OperationsSnapshot:
+      type: object
+      description: |-
+        The operational state of **one service**, as that service alone can know it: its job queue, its outbox lag, its dead letters, and whatever it calls its own domain. Every service that has a database returns one at `GET /v1/admin/operations`; a console that needs the platform's state asks each of them, because no service may read another's database.
+        Every figure is a query against a table. A number on an operations screen that is not a row somewhere is a number nobody can act on.
+      required:
+      - service
+      - generatedAt
+      - outbox
+      - jobs
+      - deadLetters
+      - domain
+      properties:
+        service:
+          type: string
+          description: The service that produced this snapshot.
+          examples:
+          - core
+        generatedAt:
+          type: string
+          format: date-time
+          description: When the queries ran. Each panel is as fresh as this instant.
+        outbox:
+          type: object
+          description: The service's own event log, from the relay's point of view.
+          required:
+          - unpublished
+          - oldestAgeSeconds
+          properties:
+            unpublished:
+              type: integer
+              minimum: 0
+              description: Events written and not yet published.
+            oldestAgeSeconds:
+              type:
+              - integer
+              - 'null'
+              description: Age of the oldest unpublished event, or null when the outbox is empty. A number that grows is a
+                relay that has stopped; that is the one figure on this endpoint worth an alert.
+        jobs:
+          type: array
+          description: The job table by kind. `dead` is terminal and needs a person; `queued` includes jobs waiting for a
+            retry.
+          items:
+            $ref: '#/components/schemas/JobKindSummary'
+        deadLetters:
+          type: object
+          required:
+          - count
+          - recent
+          properties:
+            count:
+              type: integer
+              minimum: 0
+            recent:
+              type: array
+              maxItems: 5
+              items:
+                $ref: '#/components/schemas/DeadLetter'
+        domain:
+          type: object
+          description: Figures that are this service's own — accounts and callsigns for `core`, import runs and candidates
+            for `geodata`. Each service declares the schema in its own contract, because only it knows what it owns.
+          additionalProperties: true
+    JobKindSummary:
+      type: object
+      required:
+      - kind
+      - queued
+      - leased
+      - done
+      - dead
+      properties:
+        kind:
+          type: string
+          examples:
+          - import.preprocess
+        queued:
+          type: integer
+          minimum: 0
+        leased:
+          type: integer
+          minimum: 0
+        done:
+          type: integer
+          minimum: 0
+        dead:
+          type: integer
+          minimum: 0
+    DeadLetter:
+      type: object
+      description: 'A row that exhausted its attempts. Named here rather than only counted, because "three dead letters" is
+        not actionable and "import.preprocess for run …: storage refused" is.'
+      required:
+      - id
+      - sourceTable
+      - refId
+      - reason
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        sourceTable:
+          type: string
+          examples:
+          - ops.job
+        refId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
     CursorPage:
       type: object
       description: 'The shape every collection returns. No endpoint returns a bare array: a bare array cannot grow a `total`,
@@ -8358,6 +8624,111 @@ components:
                 - MultiPoint
                 - MultiLineString
                 - MultiPolygon
+    CoreOperations:
+      allOf:
+      - $ref: '#/components/schemas/OperationsSnapshot'
+      - type: object
+        properties:
+          domain:
+            $ref: '#/components/schemas/CoreOperationsDomain'
+    CoreOperationsDomain:
+      type: object
+      required:
+      - accounts
+      - callsigns
+      - notifications
+      - programmes
+      properties:
+        accounts:
+          type: object
+          required:
+          - total
+          - active
+          - pending
+          - closed
+          properties:
+            total:
+              type: integer
+              minimum: 0
+            active:
+              type: integer
+              minimum: 0
+            pending:
+              type: integer
+              minimum: 0
+            closed:
+              type: integer
+              minimum: 0
+        callsigns:
+          type: object
+          required:
+          - awaitingVerification
+          properties:
+            awaitingVerification:
+              type: integer
+              minimum: 0
+            oldestAgeSeconds:
+              type:
+              - integer
+              - 'null'
+              description: Age of the oldest undecided claim. A queue that only grows is how a participant finds out their
+                callsign was never looked at.
+        notifications:
+          type: object
+          required:
+          - queued
+          - sent
+          - failed
+          - dead
+          properties:
+            queued:
+              type: integer
+              minimum: 0
+            sent:
+              type: integer
+              minimum: 0
+            failed:
+              type: integer
+              minimum: 0
+            dead:
+              type: integer
+              minimum: 0
+        suppressions:
+          type: integer
+          minimum: 0
+          description: Addresses that will not be mailed because they bounced.
+        programmes:
+          type: object
+          required:
+          - draft
+          - active
+          - archived
+          properties:
+            draft:
+              type: integer
+              minimum: 0
+            active:
+              type: integer
+              minimum: 0
+            archived:
+              type: integer
+              minimum: 0
+        securityEvents:
+          type: array
+          maxItems: 50
+          description: 'The last day, by type, most frequent first. Bounded generously on purpose: a top-ten would drop a
+            rare type, and a rare new failure is the one worth seeing.'
+          items:
+            type: object
+            required:
+            - type
+            - count
+            properties:
+              type:
+                type: string
+              count:
+                type: integer
+                minimum: 0
     Category:
       type: object
       required:
@@ -9574,6 +9945,107 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/Proposal'
+    GeodataOperations:
+      allOf:
+      - $ref: '#/components/schemas/OperationsSnapshot'
+      - type: object
+        properties:
+          domain:
+            $ref: '#/components/schemas/GeodataOperationsDomain'
+    GeodataOperationsDomain:
+      type: object
+      required:
+      - runs
+      - candidates
+      - conflations
+      - entities
+      properties:
+        runs:
+          type: object
+          required:
+          - active
+          - byStatus
+          properties:
+            active:
+              type: integer
+              minimum: 0
+              description: Runs in `uploaded` or `running`.
+            byStatus:
+              type: object
+              additionalProperties:
+                type: integer
+              description: Every status present, with its count.
+        candidates:
+          type: object
+          required:
+          - awaitingReview
+          properties:
+            awaitingReview:
+              type: integer
+              minimum: 0
+            oldestAgeSeconds:
+              type:
+              - integer
+              - 'null'
+              description: Age of the oldest candidate waiting for a decision. A depth says how much work there is; an age
+                says whether anybody is doing it.
+        conflations:
+          type: object
+          required:
+          - unresolved
+          properties:
+            unresolved:
+              type: integer
+              minimum: 0
+              description: Proposed matches a reviewer has not decided. Each blocks its run's publication.
+        entities:
+          type: object
+          required:
+          - published
+          - retired
+          - draft
+          - inReview
+          properties:
+            published:
+              type: integer
+              minimum: 0
+            retired:
+              type: integer
+              minimum: 0
+            draft:
+              type: integer
+              minimum: 0
+            inReview:
+              type: integer
+              minimum: 0
+        recentRuns:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required:
+            - id
+            - programmeId
+            - status
+            - stage
+            - createdAt
+            properties:
+              id:
+                type: string
+                format: uuid
+              programmeId:
+                type: string
+                format: uuid
+              status:
+                type: string
+              stage:
+                type: string
+              counts:
+                type: object
+                additionalProperties: true
+              createdAt:
+                type: string
+                format: date-time
     UploadSession:
       type: object
       required:

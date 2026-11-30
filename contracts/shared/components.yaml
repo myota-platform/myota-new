@@ -377,6 +377,112 @@ components:
           type: string
           description: Human-readable text for the field.
 
+    OperationsSnapshot:
+      type: object
+      description: >-
+        The operational state of **one service**, as that service alone can know it:
+        its job queue, its outbox lag, its dead letters, and whatever it calls its own
+        domain. Every service that has a database returns one at
+        `GET /v1/admin/operations`; a console that needs the platform's state asks each
+        of them, because no service may read another's database.
+
+        Every figure is a query against a table. A number on an operations screen that
+        is not a row somewhere is a number nobody can act on.
+      required: [service, generatedAt, outbox, jobs, deadLetters, domain]
+      properties:
+        service:
+          type: string
+          description: The service that produced this snapshot.
+          examples: ['core']
+        generatedAt:
+          type: string
+          format: date-time
+          description: When the queries ran. Each panel is as fresh as this instant.
+        outbox:
+          type: object
+          description: The service's own event log, from the relay's point of view.
+          required: [unpublished, oldestAgeSeconds]
+          properties:
+            unpublished:
+              type: integer
+              minimum: 0
+              description: Events written and not yet published.
+            oldestAgeSeconds:
+              type: [integer, 'null']
+              description: >-
+                Age of the oldest unpublished event, or null when the outbox is
+                empty. A number that grows is a relay that has stopped; that is the
+                one figure on this endpoint worth an alert.
+        jobs:
+          type: array
+          description: >-
+            The job table by kind. `dead` is terminal and needs a person; `queued`
+            includes jobs waiting for a retry.
+          items:
+            $ref: '#/components/schemas/JobKindSummary'
+        deadLetters:
+          type: object
+          required: [count, recent]
+          properties:
+            count:
+              type: integer
+              minimum: 0
+            recent:
+              type: array
+              maxItems: 5
+              items:
+                $ref: '#/components/schemas/DeadLetter'
+        domain:
+          type: object
+          description: >-
+            Figures that are this service's own — accounts and callsigns for `core`,
+            import runs and candidates for `geodata`. Each service declares the schema
+            in its own contract, because only it knows what it owns.
+          additionalProperties: true
+
+    JobKindSummary:
+      type: object
+      required: [kind, queued, leased, done, dead]
+      properties:
+        kind:
+          type: string
+          examples: ['import.preprocess']
+        queued:
+          type: integer
+          minimum: 0
+        leased:
+          type: integer
+          minimum: 0
+        done:
+          type: integer
+          minimum: 0
+        dead:
+          type: integer
+          minimum: 0
+
+    DeadLetter:
+      type: object
+      description: >-
+        A row that exhausted its attempts. Named here rather than only counted, because
+        "three dead letters" is not actionable and "import.preprocess for run …: storage
+        refused" is.
+      required: [id, sourceTable, refId, reason, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sourceTable:
+          type: string
+          examples: ['ops.job']
+        refId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
     CursorPage:
       type: object
       description: >-
