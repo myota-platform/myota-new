@@ -16,10 +16,13 @@ web:
   # published, and flipping `placeholder` is what deploys it. The Service name and port do
   # not change, so the IngressRoute and its certificate are untouched.
   #
-  # The participant app is still the nginx placeholder that proves its hostname until P2
-  # replaces it.
+  # Both real applications as of P2. Flipping `placeholder` is what deploys one: the
+  # Service name and port do not change, so the IngressRoute and its certificate are
+  # untouched by the swap.
   apps:
     admin-web:
+      placeholder: false
+    participant-web:
       placeholder: false
   ingress:
     enabled: true
