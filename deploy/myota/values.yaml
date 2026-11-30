@@ -242,6 +242,14 @@ api:
     - /v1
     - /docs
     - /event-schemas
+    # `/internal/**` must reach the gateway so it can refuse it. The gateway's route table
+    # has no internal prefix — the composer strips every `x-internal` operation — so a
+    # request here is a 404 problem document. Without this rule the path falls through to
+    # the front end's catch-all, which answers `GET /internal/authorize` with 200 and an
+    # HTML page: not a leak, but a 200 for a path that does not exist, which is worse than
+    # a 404 for anyone reading a scan or a confused client. A2's criterion says "rejected at
+    # the gateway", and this is what makes that true rather than approximately true.
+    - /internal
   exactPaths:
     - /openapi.json
 

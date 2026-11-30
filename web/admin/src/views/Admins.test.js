@@ -114,4 +114,24 @@ describe('Admins · the grant form', () => {
     const wrapper = await openDetail()
     expect(wrapper.text()).toContain('A programme-scoped grant cannot be made until the list loads.')
   })
+
+  it('surfaces an administrator with no second factor as a banner', async () => {
+    // A4's first acceptance criterion, UI half: the row says `blocked`, and the page says
+    // so above the table. Finding this out from a support ticket is the failure it prevents.
+    const blockedAdmin = { ...ADMIN, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', displayName: 'No Factor', email: 'nofactor@example.org', mfa: 'not_enrolled', state: 'blocked' }
+    api.mockImplementation(async (path) => {
+      if (path.startsWith('/v1/admin/identity/admins?')) return { items: [ADMIN, blockedAdmin], nextCursor: null }
+      if (path === '/v1/admin/identity/roles') return { items: [] }
+      if (path.startsWith('/v1/programmes?')) return { items: [], nextCursor: null }
+      throw new Error(`unexpected request: ${path}`)
+    })
+
+    const wrapper = mount(Admins)
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('1 administrator cannot sign in')
+    expect(text).toContain('nofactor@example.org')
+    expect(text).toContain('no second factor is enrolled')
+  })
 })

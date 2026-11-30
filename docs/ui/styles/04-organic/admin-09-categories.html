@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Categories · MyOTA — Organic</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .code { font: inherit; font-weight: 620; letter-spacing: 0.01em; }
+  .geo { display: flex; flex-wrap: wrap; gap: 6px; }
+  /* Not `.note`: that is the shared stylesheet's icon-and-text row, and a paragraph
+     carrying it becomes a flex container whose every inline element is an item. */
+  .prose { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin: 0; }
+  .tabs { display: flex; gap: 6px; }
+  .tab {
+    border: 0; cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 620;
+    padding: 8px 18px; border-radius: 999px; background: none; color: var(--ink-2);
+  }
+  .tab[aria-selected="true"] { background: var(--clay); color: #fff; box-shadow: 0 8px 18px -10px rgba(192,95,60,.95); }
+  .act { white-space: nowrap; text-align: right; }
+  .act .btn-soft { padding: 6px 14px; font-size: 12.5px; margin-left: 6px; }
+  .tight th, .tight td { padding-left: 14px; padding-right: 14px; }
+  .tight th:first-child, .tight td:first-child { padding-left: 22px; }
+  .tight th:last-child, .tight td:last-child { padding-right: 22px; }
+</style>
+</head>
+<body>
+
+<header class="hdr">
+  <div class="hdr-in">
+    <span class="brand"><span class="leaf" aria-hidden="true">M</span>MyOTA</span>
+    <nav aria-label="Main">
+      <a href="admin-01-operations.html">Operations</a>
+      <a href="admin-02-geodata-review.html">Geodata</a>
+      <a href="admin-04-programmes-awards.html">Programmes</a>
+      <a href="admin-09-categories.html" aria-current="page">Categories</a>
+      <a href="admin-05-admins.html">Admins</a>
+      <a href="admin-06-participants.html">Participants</a>
+    </nav>
+    <span class="who"><span class="face" aria-hidden="true">VK</span>Volker</span>
+  </div>
+</header>
+
+<main class="page">
+
+  <section class="hero" style="padding:30px 36px">
+    <span class="tagline">Categories · programmes.manage</span>
+    <h1 style="font-size:30px">One name for each kind of place.</h1>
+    <p class="lede" style="margin:0">
+      A category code is the join between a programme's accepted places and the
+      entities <code>geodata</code> stores. This is the one place a code is
+      defined, so <code>summit</code> means the same thing in every programme.
+    </p>
+  </section>
+
+  <div class="row" style="margin-bottom:18px">
+    <div class="tabs" role="tablist">
+      <button class="tab" aria-selected="true" role="tab">The vocabulary</button>
+      <button class="tab" aria-selected="false" role="tab">Retired</button>
+    </div>
+    <span class="grow"></span>
+    <span class="pill-count">6 active · 1 retired</span>
+    <button class="go" type="button">New category</button>
+  </div>
+
+  <section class="card" style="margin-bottom:18px">
+    <div class="card-head"><h2>New category</h2><span class="grow"></span><span class="tiny">A code is a key in two databases</span></div>
+    <div class="card-body" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr);gap:18px;align-items:start">
+      <div class="field" style="margin:0">
+        <label for="code">Code</label>
+        <input class="inp" id="code" value="glacier" disabled>
+        <p class="hint">Lowercase letters, digits and underscores. It cannot change after creation.</p>
+      </div>
+      <div class="field" style="margin:0">
+        <label for="label">Label</label>
+        <input class="inp" id="label" value="Glacier">
+      </div>
+      <div class="field" style="margin:0">
+        <label for="description">Description</label>
+        <input class="inp" id="description" value="A permanent body of ice with a defined extent.">
+      </div>
+      <fieldset style="border:0;padding:0;margin:0;grid-column:1 / -1">
+        <legend style="font-weight:620;font-size:13px;margin-bottom:8px">Geometry it accepts by default</legend>
+        <div class="chips">
+          <span class="chip">Point</span>
+          <span class="chip hot">Polygon</span>
+          <span class="chip hot">MultiPolygon</span>
+          <span class="chip">LineString</span>
+          <span class="chip">MultiLineString</span>
+        </div>
+      </fieldset>
+      <div style="grid-column:1 / -1;display:flex;gap:12px;align-items:center">
+        <button class="go" type="button">Add the category</button>
+        <span class="tiny">A programme may narrow or widen the geometry in its own category set.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:18px">
+    <div class="card-head"><h2>The vocabulary</h2><span class="grow"></span><span class="tiny">8 codes · one label each</span></div>
+    <table class="tight">
+      <thead>
+        <tr>
+          <th scope="col">Code</th>
+          <th scope="col">Label</th>
+          <th scope="col" class="hide-sm">Geometry</th>
+          <th scope="col">Programmes</th>
+          <th scope="col">Status</th>
+          <th scope="col"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="code">castle</span></td>
+          <td>Castle <span class="tiny">A fortified building.</span></td>
+          <td class="hide-sm"><span class="geo"><span class="chip">Point</span></span></td>
+          <td>1</td>
+          <td><span class="chip-status s-wait"><i></i>Retired</span></td>
+          <td class="act"><button class="btn-soft btn-line" type="button">Edit</button></td>
+        </tr>
+        <tr>
+          <td><span class="code">lake</span></td>
+          <td>Lake <span class="tiny">A standing body of water with a defined shore.</span></td>
+          <td class="hide-sm"><span class="geo"><span class="chip">Polygon</span><span class="chip">MultiPolygon</span></span></td>
+          <td>2</td>
+          <td><span class="chip-status s-ok"><i></i>Active</span></td>
+          <td class="act"><button class="btn-soft btn-line" type="button">Edit</button><button class="btn-soft btn-line" type="button">Retire</button></td>
+        </tr>
+        <tr>
+          <td><span class="code">park</span></td>
+          <td>Park <span class="tiny">A protected area with a defined boundary.</span></td>
+          <td class="hide-sm"><span class="geo"><span class="chip">Polygon</span><span class="chip">MultiPolygon</span></span></td>
+          <td>3</td>
+          <td><span class="chip-status s-ok"><i></i>Active</span></td>
+          <td class="act"><button class="btn-soft btn-line" type="button">Edit</button><button class="btn-soft btn-line" type="button">Retire</button></td>
+        </tr>
+        <tr>
+          <td><span class="code">region</span></td>
+          <td>Region <span class="tiny">An area that contains places.</span></td>
+          <td class="hide-sm"><span class="geo"><span class="chip">MultiPolygon</span></span></td>
+          <td>4</td>
+          <td><span class="chip-status s-ok"><i></i>Active</span></td>
+          <td class="act"><button class="btn-soft btn-line" type="button">Edit</button><button class="btn-soft btn-line" type="button">Retire</button></td>
+        </tr>
+        <tr>
+          <td><span class="code">summit</span></td>
+          <td>Summit <span class="tiny">A hilltop whose prominence qualifies it.</span></td>
+          <td class="hide-sm"><span class="geo"><span class="chip">Point</span></span></td>
+          <td>3</td>
+          <td><span class="chip-status s-ok"><i></i>Active</span></td>
+          <td class="act"><button class="btn-soft btn-line" type="button">Edit</button><button class="btn-soft btn-line" type="button">Retire</button></td>
+        </tr>
+        <tr>
+          <td><span class="code">trail</span></td>
+          <td>Trail <span class="tiny">A marked route between places.</span></td>
+          <td class="hide-sm"><span class="geo"><span class="chip">LineString</span><span class="chip">MultiLineString</span></span></td>
+          <td>2</td>
+          <td><span class="chip-status s-ok"><i></i>Active</span></td>
+          <td class="act"><button class="btn-soft btn-line" type="button">Edit</button><button class="btn-soft btn-line" type="button">Retire</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="card-body" style="padding-top:4px">
+      <p class="prose">
+        Retiring is not deleting. A retired code stops being offered to new programmes and
+        cannot be added to one, but every programme that already accepts it keeps it, every
+        entity that carries it keeps rendering, and the awards that cite it keep their meaning.
+      </p>
+    </div>
+  </section>
+
+  <div class="split">
+    <section class="card">
+      <div class="card-head"><h2>Why this exists</h2></div>
+      <div class="card-body">
+        <p class="prose">
+          Before the catalogue, a code was whatever had been typed into a programme:
+          <code>summit</code> in one, <code>SOTA summit</code> in another, and
+          <code>sumit</code> in a third. An entity carrying the typo could not be
+          classified anywhere, and nothing reported it.
+        </p>
+        <p class="prose" style="margin-top:10px">
+          A programme now accepts only codes from this list, and the refusal names the code.
+          The label lives here once — renaming a category changes what every programme serves.
+        </p>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>What this cannot do</h2></div>
+      <div class="card-body">
+        <p class="prose">
+          It cannot delete a code, and it cannot change one. Both are cited by entities,
+          programmes and awards in two databases, and a code that disappears from under them
+          takes the history with it.
+        </p>
+      </div>
+    </section>
+  </div>
+
+</main>
+
+</body>
+</html>

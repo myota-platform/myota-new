@@ -460,12 +460,23 @@ pub async fn finish_run(
 /// reclaimed job — is a count that drifts from the rows it claims to summarise, and this is
 /// one query per run rather than one per feature.
 pub async fn refresh_counts(pool: &PgPool, run_id: Uuid) -> Result<Counts, sqlx::Error> {
-    let row: (i64, i64, i64, i64) = sqlx::query_as(
+    // `promoted` counts as valid: publication changes a candidate's state, and a run's
+    // counters are the record of what it contained. Counting only `valid` made a published
+    // run report "0 valid, 0 new" — its own history erased by the act of publishing it.
+    let row: (i64, i64, i64, i64, i64) = sqlx::query_as(
         "SELECT
             (SELECT count(*) FROM import_candidate WHERE run_id = $1) AS total,
-            (SELECT count(*) FROM import_candidate WHERE run_id = $1 AND state = 'valid') AS valid,
+            (SELECT count(*) FROM import_candidate WHERE run_id = $1
+              AND state IN ('valid', 'promoted')) AS valid,
             (SELECT count(*) FROM import_candidate WHERE run_id = $1 AND state = 'invalid') AS invalid,
-            (SELECT count(*) FROM conflation_candidate WHERE run_id = $1 AND resolution = 'merge') AS merged",
+            (SELECT count(*) FROM import_candidate c
+               JOIN conflation_candidate k ON k.candidate_id = c.id
+              WHERE c.run_id = $1 AND c.state IN ('valid', 'promoted')
+                AND k.resolution = 'merge') AS merged,
+            (SELECT count(*) FROM import_candidate c
+               LEFT JOIN conflation_candidate k ON k.candidate_id = c.id
+              WHERE c.run_id = $1 AND c.state IN ('valid', 'promoted')
+                AND (k.id IS NULL OR k.resolution = 'new')) AS new",
     )
     .bind(run_id)
     .fetch_one(pool)
@@ -476,7 +487,7 @@ pub async fn refresh_counts(pool: &PgPool, run_id: Uuid) -> Result<Counts, sqlx:
         valid: row.1,
         invalid: row.2,
         merged: row.3,
-        new: (row.1 - row.3).max(0),
+        new: row.4,
     };
     sqlx::query("UPDATE import_run SET counts = $2, updated_at = now() WHERE id = $1")
         .bind(run_id)

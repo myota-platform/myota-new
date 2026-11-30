@@ -53,7 +53,7 @@ const SHOTS = [
 
   // 04-organic is the chosen direction: every screen in both apps
   ...['admin-01-operations', 'admin-02-geodata-review', 'admin-03-import-run', 'admin-04-programmes-awards',
-      'admin-05-admins', 'admin-06-participants',
+      'admin-05-admins', 'admin-06-participants', 'admin-09-categories',
       'participant-01-discover', 'participant-02-map', 'participant-03-activation', 'participant-04-awards',
       'participant-05-check-email', 'participant-06-reset-password'].map(name => ({
     file: `styles/04-organic/${name}.html`,
@@ -125,6 +125,23 @@ for (const shot of SHOTS) {
 }
 
 await browser.close();
+
+// Every screen in the chosen direction must be in SHOTS. AGENTS rule 7 says a new UI
+// starts from `04-organic/style.css`; a screen added there without a render is a screen
+// the repository shows in source and not as a picture, and nothing else would notice.
+const organic = fs
+  .readdirSync(path.join(UI, 'styles', '04-organic'))
+  .filter((name) => name.endsWith('.html'));
+const listed = new Set(
+  SHOTS.map((shot) => path.basename(shot.file)).filter((name) => name.endsWith('.html')),
+);
+const unlisted = organic.filter((name) => !listed.has(name));
+if (unlisted.length) {
+  console.error('A mockup exists with no render in SHOTS:');
+  for (const name of unlisted) console.error(`  - docs/ui/styles/04-organic/${name}`);
+  console.error('\nAdd it to SHOTS in tools/render_mockups.mjs and run this script.');
+  process.exit(1);
+}
 
 if (CHECK) {
   if (stale.length) {

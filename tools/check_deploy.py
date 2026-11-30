@@ -28,6 +28,10 @@ What it asserts, and why each one is a rule rather than a preference:
                 whose playground is unreachable from its own hostname is a contract nobody
                 can try; the first deploy shipped exactly that, with `/openapi.json`
                 returning the front end's 404.
+  internal      `/internal/**` is routed to the gateway, which has no such route and
+                answers 404 problem+json. Left unrouted it falls through to the front end's
+                catch-all, which answers a GET with 200 and an HTML page — a 200 for a path
+                that does not exist is worse than a 404 for anyone reading a scan.
   no secrets    no Secret is templated. Credentials are applied out of band from
                 `secrets/*.sops.yaml` (ADR-0003); a chart that can create a Secret is a
                 chart that has a password in its values.
@@ -332,7 +336,13 @@ def check(objects: list[dict]) -> list[str]:
                     f"this project publishes is pinned"
                 )
 
-        required = ("PathPrefix(`/v1`)", "Path(`/openapi.json`)", "PathPrefix(`/docs`)")
+        required = (
+            "PathPrefix(`/v1`)",
+            "Path(`/openapi.json`)",
+            "PathPrefix(`/docs`)",
+            # So the refusal is the gateway's 404 rather than the console's 200-and-HTML.
+            "PathPrefix(`/internal`)",
+        )
         for route in api_routes:
             name = route["metadata"]["name"]
             matches = " ".join(

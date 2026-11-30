@@ -133,3 +133,18 @@ func TestNoPrefixIsInternal(t *testing.T) {
 		}
 	}
 }
+
+// TestInternalPathsReachTheGatewaySoTheyCanBeRefused is the ingress half of the rule.
+//
+// The route table refusing `/internal/**` is necessary and not sufficient: if the rule
+// never sends those paths to the gateway, they fall through to the front end's catch-all,
+// which answers a GET with 200 and an HTML page. `tools/check_deploy.py` renders the
+// IngressRoute and asserts the prefix is in its match; this test exists so the reason is
+// written where a reader of the gateway will meet it.
+func TestInternalPathsReachTheGatewaySoTheyCanBeRefused(t *testing.T) {
+	for _, path := range []string{"/internal/authorize", "/internal/token", "/internal/events"} {
+		if route, found := Lookup(path); found {
+			t.Fatalf("%s is routed to %q; an internal path must not reach an upstream", path, route.Upstream)
+		}
+	}
+}

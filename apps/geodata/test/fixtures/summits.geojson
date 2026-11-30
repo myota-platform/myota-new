@@ -1,0 +1,142 @@
+{
+  "type": "FeatureCollection",
+  "name": "myota-fixture",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "summit-geres",
+      "properties": {
+        "name": "Peneda-Ger\u00eas",
+        "category": "summit",
+        "ele": 1545
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -8.2167,
+          41.7333
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "park-geres",
+      "properties": {
+        "name": "Parque Nacional da Peneda-Ger\u00eas",
+        "category": "park"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -8.3,
+              41.7
+            ],
+            [
+              -8.1,
+              41.7
+            ],
+            [
+              -8.1,
+              41.85
+            ],
+            [
+              -8.3,
+              41.85
+            ],
+            [
+              -8.3,
+              41.7
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "summit-somiedo",
+      "properties": {
+        "name": "Somiedo",
+        "category": "summit",
+        "ele": 1200
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -6.15,
+          43.075
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "lake-sanabria",
+      "properties": {
+        "name": "Lago de Sanabria",
+        "category": "lake"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -6.75,
+              42.1
+            ],
+            [
+              -6.7,
+              42.1
+            ],
+            [
+              -6.7,
+              42.13
+            ],
+            [
+              -6.75,
+              42.13
+            ],
+            [
+              -6.75,
+              42.1
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "trail-cares",
+      "properties": {
+        "name": "Ruta del Cares",
+        "category": "trail"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -4.85,
+            43.2
+          ],
+          [
+            -4.82,
+            43.22
+          ],
+          [
+            -4.8,
+            43.24
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "summit-broken",
+      "properties": {
+        "name": "A summit with no shape",
+        "category": "summit"
+      },
+      "geometry": null
+    }
+  ]
+}

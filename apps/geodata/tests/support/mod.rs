@@ -373,12 +373,19 @@ async fn authorize(State(state): State<CoreState>) -> Json<Value> {
 }
 
 async fn categories() -> Json<Value> {
+    // The codes the committed fixture uses, with the geometry policies the real starter
+    // vocabulary carries. A fixture feature whose category is missing would be refused as
+    // `category.unknown`, which is a different test than the one it was written for.
     Json(json!({
         "items": [
             { "code": "summit", "label": "Summit", "status": "active",
               "defaultGeometryPolicy": { "allowed": ["Point"] }, "programmes": 1 },
             { "code": "park", "label": "Park", "status": "active",
-              "defaultGeometryPolicy": { "allowed": ["Polygon", "MultiPolygon"] }, "programmes": 1 }
+              "defaultGeometryPolicy": { "allowed": ["Polygon", "MultiPolygon"] }, "programmes": 1 },
+            { "code": "lake", "label": "Lake", "status": "active",
+              "defaultGeometryPolicy": { "allowed": ["Polygon", "MultiPolygon"] }, "programmes": 1 },
+            { "code": "trail", "label": "Trail", "status": "active",
+              "defaultGeometryPolicy": { "allowed": ["LineString", "MultiLineString"] }, "programmes": 1 }
         ]
     }))
 }

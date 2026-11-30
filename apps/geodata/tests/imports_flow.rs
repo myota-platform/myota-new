@@ -962,3 +962,106 @@ async fn a_source_needs_a_licence_and_a_credit_line() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page["items"].as_array().expect("items").len(), 1);
 }
+
+#[tokio::test]
+async fn the_committed_fixture_imports_with_one_error_and_five_valid_candidates() {
+    // A7's build item: one small GeoJSON committed under `apps/geodata/test/fixtures/`.
+    // This test is the reason the file cannot rot: it is a compile-time input, and the
+    // counts below are what the pipeline must produce from it.
+    const FIXTURE: &[u8] = include_bytes!("../test/fixtures/summits.geojson");
+
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let admin = harness.admin();
+    let source = harness.source("geojson").await;
+
+    let snapshot = upload(&harness, &admin.token, source, FIXTURE).await;
+    let run_id = start_run(&harness, &admin.token, source, snapshot).await;
+    drain(&harness).await;
+
+    let (_, _, run) = harness
+        .send(
+            "GET",
+            &format!("/v1/imports/{run_id}"),
+            None,
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(run["status"], "review", "{run}");
+    assert_eq!(run["counts"]["total"], 6, "{run}");
+    assert_eq!(
+        run["counts"]["valid"], 5,
+        "a summit, a park, a summit, a lake and a trail: {run}"
+    );
+    assert_eq!(
+        run["counts"]["invalid"], 1,
+        "the feature with no geometry: {run}"
+    );
+
+    let (_, _, errors) = harness
+        .send(
+            "GET",
+            &format!("/v1/imports/{run_id}/errors"),
+            None,
+            Some(&admin.token),
+        )
+        .await;
+    let codes: Vec<&str> = errors["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|row| row["code"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(codes, vec!["geometry.missing"], "{errors}");
+}
+
+#[tokio::test]
+async fn a_published_runs_counters_still_say_what_it_published() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let admin = harness.admin();
+    let source = harness.source("geojson").await;
+    let snapshot = upload(&harness, &admin.token, source, &fixture(3, false)).await;
+    let run_id = start_run(&harness, &admin.token, source, snapshot).await;
+    drain(&harness).await;
+
+    let (_, _, before) = harness
+        .send(
+            "GET",
+            &format!("/v1/imports/{run_id}"),
+            None,
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(before["counts"]["valid"], 3, "{before}");
+
+    harness
+        .send(
+            "POST",
+            &format!("/v1/imports/{run_id}/publish"),
+            Some(json!({ "maxCandidates": 300 })),
+            Some(&admin.token),
+        )
+        .await;
+    drain(&harness).await;
+
+    // Promotion moves each candidate from `valid` to `promoted`. A run's counters are the
+    // record of what it contained, so publishing it must not erase them.
+    let (_, _, after) = harness
+        .send(
+            "GET",
+            &format!("/v1/imports/{run_id}"),
+            None,
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(after["status"], "published", "{after}");
+    assert_eq!(
+        after["counts"]["valid"], 3,
+        "the counters survived publication: {after}"
+    );
+    assert_eq!(after["counts"]["new"], 3, "{after}");
+    assert_eq!(after["counts"]["merged"], 0, "{after}");
+}
