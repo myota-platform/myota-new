@@ -13,7 +13,9 @@
 </script>
 
 <div class="auth-wrap">
-  <main class="auth-card">
+  <!-- A div, not a main: the application already renders the one <main> this document is
+       allowed, and a second one is invalid HTML that screen readers have to guess about. -->
+  <div class="auth-card">
     <Link href="/" className="auth-mark">
       <span class="leaf" aria-hidden="true">M</span>MyOTA
     </Link>
@@ -53,5 +55,5 @@
 
     <h1>{title}</h1>
     {@render children()}
-  </main>
+  </div>
 </div>

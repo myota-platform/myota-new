@@ -114,6 +114,13 @@ textarea:focus-visible,
   margin-left: auto;
 }
 
+/* A long address is a real value, not a label. Without this it runs past the card's edge on
+   a phone, where a 60-character address is wider than the screen. */
+.row-item > span:last-child {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
 /* Errors are the design system's notice, with the destructive tint. */
 .problem {
   background: #f2dcd8;
