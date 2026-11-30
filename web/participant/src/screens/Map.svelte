@@ -174,20 +174,23 @@
     position: relative;
   }
 
-  /* The fit control sits under Leaflet's zoom stack, in the same visual language. */
+  /* Top-left, because Leaflet's zoom stack is top-right and its attribution is bottom-right:
+     the two free corners are the only places a control can sit without covering something the
+     map needs to show. */
   .map-fit {
     position: absolute;
-    right: 10px;
-    top: 84px;
+    left: 12px;
+    top: 12px;
     z-index: 500;
     font-size: 12.5px;
     padding: 6px 12px;
     background: rgba(255, 253, 249, 0.96);
   }
 
+  /* Bottom-left, opposite the attribution. */
   .map-status {
     position: absolute;
-    right: 14px;
+    left: 14px;
     bottom: 14px;
     z-index: 500;
     margin: 0;
