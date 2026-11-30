@@ -110,6 +110,12 @@ textarea:focus-visible,
   color: var(--ink-3);
   font-size: 13px;
 }
+/* A chip is one word or two ("This device") and must not break across a line in a narrow
+   row. Scoped to the rows this app builds rather than changed in the shared design system,
+   because the mockups' committed renders come from that file. */
+.row-item .chip {
+  white-space: nowrap;
+}
 .row-item .end {
   margin-left: auto;
 }
