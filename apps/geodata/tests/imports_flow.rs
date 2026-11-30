@@ -1065,3 +1065,54 @@ async fn a_published_runs_counters_still_say_what_it_published() {
     assert_eq!(after["counts"]["new"], 3, "{after}");
     assert_eq!(after["counts"]["merged"], 0, "{after}");
 }
+
+#[tokio::test]
+async fn a_retirement_with_an_empty_json_body_is_a_no_op_not_a_parse_error() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let admin = harness.admin();
+    let entity_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO entity (id, programme_id, entity_type_code, name, slug, status, geom, centroid, bbox, published_at)
+         VALUES ($1, $2, 'summit', 'Empty body', 'empty-body', 'published',
+                 ST_SetSRID(ST_MakePoint(-8.0, 41.0), 4326),
+                 ST_SetSRID(ST_MakePoint(-8.0, 41.0), 4326),
+                 ST_SetSRID(ST_MakeEnvelope(-8.01, 40.99, -7.99, 41.01), 4326), now())",
+    )
+    .bind(entity_id)
+    .bind(Uuid::new_v4())
+    .execute(&harness.pool)
+    .await
+    .expect("inserting a published entity");
+
+    // `curl -X POST -H 'content-type: application/json'` with no body. The contract says the
+    // reason is optional, so this must be a retirement with no reason — not a 400 about JSON.
+    let (status, entity) = harness
+        .send_raw(
+            "POST",
+            &format!("/v1/entities/{entity_id}/retire"),
+            b"",
+            Some("application/json"),
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{entity}");
+    assert_eq!(entity["status"], "retired");
+
+    // And publishing a run with the same shape is a default, not an error.
+    let source = harness.source("geojson").await;
+    let snapshot = upload(&harness, &admin.token, source, &fixture(1, false)).await;
+    let run_id = start_run(&harness, &admin.token, source, snapshot).await;
+    drain(&harness).await;
+    let (status, run) = harness
+        .send_raw(
+            "POST",
+            &format!("/v1/imports/{run_id}/publish"),
+            b"",
+            Some("application/json"),
+            Some(&admin.token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{run}");
+}

@@ -151,6 +151,28 @@ async fn contract() -> Response {
     response
 }
 
+/// Parses a body the contract declares optional.
+///
+/// `Option<Json<T>>` looks right and is not: a client that sends
+/// `Content-Type: application/json` with no body — which is what `curl -X POST -H` does,
+/// and what a `fetch` with a computed body leaves behind when the body is empty — is a
+/// JSON parse error rather than "no fields". A second retirement then answers 400 where the
+/// contract says it is a no-op. Empty means default.
+pub(crate) fn optional_body<T>(bytes: axum::body::Bytes) -> Result<T, Problem>
+where
+    T: serde::de::DeserializeOwned + Default,
+{
+    if bytes.is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_slice(&bytes).map_err(|error| {
+        Problem::new(
+            ProblemType::ValidationFailed,
+            format!("The request body is not valid JSON: {error}"),
+        )
+    })
+}
+
 /// Maps a malformed body to the shared problem shape.
 pub(crate) fn body_problem(rejection: JsonRejection) -> Problem {
     Problem::new(ProblemType::ValidationFailed, rejection.body_text())

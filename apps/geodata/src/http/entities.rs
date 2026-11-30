@@ -36,9 +36,9 @@ async fn retire_entity(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(entity_id): Path<Uuid>,
-    body: Option<Json<RetireRequest>>,
+    body: axum::body::Bytes,
 ) -> Result<Response, Problem> {
-    let requested = body.map(|Json(body)| body).unwrap_or_default();
+    let requested: RetireRequest = super::optional_body(body)?;
     let programme: Option<Uuid> =
         sqlx::query_scalar("SELECT programme_id FROM entity WHERE id = $1")
             .bind(entity_id)

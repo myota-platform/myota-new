@@ -218,6 +218,52 @@ impl Harness {
         (status, headers, json)
     }
 
+    /// Sends a request with a raw body and an explicit content type.
+    ///
+    /// `send` builds a JSON body from a `Value`; this exists for the case a `Value` cannot
+    /// express — an **empty** body with `Content-Type: application/json`, which is what
+    /// `curl -X POST -H` sends and what an optional body must tolerate.
+    pub async fn send_raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        content_type: Option<&str>,
+        token: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some(content_type) = content_type {
+            request = request.header(header::CONTENT_TYPE, content_type);
+        }
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(
+                request
+                    .body(Body::from(body.to_vec()))
+                    .expect("building the request"),
+            )
+            .await
+            .expect("the router answers");
+        let status = response.status();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("reading the body")
+            .to_bytes();
+        let json = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).to_string()))
+        };
+        (status, json)
+    }
+
     /// Inserts a data source and returns its id.
     pub async fn source(&self, format: &str) -> Uuid {
         let id = Uuid::new_v4();

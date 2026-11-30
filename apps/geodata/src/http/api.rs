@@ -889,7 +889,7 @@ async fn publish_run(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(run_id): Path<Uuid>,
-    body: Option<Json<PublishRequest>>,
+    body: axum::body::Bytes,
 ) -> Result<Response, Problem> {
     require(
         &state,
@@ -898,7 +898,7 @@ async fn publish_run(
         programme_of(&state, run_id).await,
     )
     .await?;
-    let requested = body.map(|Json(body)| body).unwrap_or_default();
+    let requested: PublishRequest = super::optional_body(body)?;
     let max_candidates = requested
         .max_candidates
         .unwrap_or(i64::from(myota_limits::MAX_PROMOTION_BATCH_CANDIDATES));
