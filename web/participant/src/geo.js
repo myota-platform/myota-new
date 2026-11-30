@@ -91,6 +91,18 @@ export function centred(view, lon, lat) {
   return { ...view, lon, lat }
 }
 
+/** A latitude with its hemisphere, to two decimal places: an edge label, not a fix. */
+export function formatLatitude(value) {
+  if (!Number.isFinite(value)) return ''
+  return `${Math.abs(value).toFixed(2)}° ${value >= 0 ? 'N' : 'S'}`
+}
+
+/** A longitude with its hemisphere. `-4` is `4.00° W`, and `2` is `2.00° E`. */
+export function formatLongitude(value) {
+  if (!Number.isFinite(value)) return ''
+  return `${Math.abs(value).toFixed(2)}° ${value >= 0 ? 'E' : 'W'}`
+}
+
 /** A readable coordinate, to four decimal places — about eleven metres at this latitude. */
 export function formatCoordinate({ lon, lat }) {
   if (typeof lon !== 'number' || typeof lat !== 'number') return ''

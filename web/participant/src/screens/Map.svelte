@@ -18,8 +18,11 @@
   import { centroidOf, searchPlaces, typeLabel } from '../catalogue.js'
   import {
     bboxOf,
+    boundsOf,
     centred,
     formatCoordinate,
+    formatLatitude,
+    formatLongitude,
     graticule,
     linePosition,
     panned,
@@ -190,6 +193,18 @@
     <div class="row"><span class="d" style="background:var(--ochre)"></span>Under review</div>
   </div>
 
+  <!-- Where this viewport is, at its corners. A graticule with no labels is a grid; with
+       two numbers on it, it is a place on Earth. -->
+  <span class="map-corner map-corner--tl tiny" aria-hidden="true">
+    {formatLatitude(boundsOf(view).maxLat)}
+  </span>
+  <span class="map-corner map-corner--bl tiny" aria-hidden="true">
+    {formatLatitude(boundsOf(view).minLat)}
+  </span>
+  <span class="map-corner map-corner--br tiny" aria-hidden="true">
+    {formatLongitude(boundsOf(view).maxLon)}
+  </span>
+
   <p class="map-status tiny" role="status" aria-live="polite">
     {#if loading}
       Reading places in this viewport…
@@ -290,14 +305,57 @@
     background: rgba(52, 42, 32, 0.32);
   }
 
-  /* A pin is a button, so it keeps the pin's shape and loses the browser's chrome. */
+  /* A pin is a button, so it keeps the pin's shape and loses the browser's chrome. The
+     design system's pin is 13 px, which is a fine mark and a poor target: on a phone that is
+     smaller than a fingertip. The visual size grows a little and the hit area grows a lot,
+     through a transparent outline rather than by moving the pin. */
   .pin-button {
     padding: 0;
     cursor: pointer;
+    width: 17px;
+    height: 17px;
+    border-width: 2.5px;
+  }
+  .pin-button::after {
+    content: '';
+    position: absolute;
+    inset: -14px;
+    border-radius: 50%;
   }
   .pin-button:focus-visible {
     outline: 3px solid var(--sage-ink);
     outline-offset: 3px;
+  }
+
+  /* The map is the point of this screen, so it gets the height: a 340 px box with nine pins
+     in it is a diagram, not a map. */
+  .map {
+    min-height: 520px;
+  }
+  @media (max-width: 760px) {
+    .map {
+      min-height: 420px;
+    }
+  }
+
+  .map-corner {
+    position: absolute;
+    z-index: 3;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .map-corner--tl {
+    left: 12px;
+    top: 10px;
+  }
+  .map-corner--bl {
+    left: 12px;
+    bottom: 10px;
+  }
+  .map-corner--br {
+    right: 12px;
+    bottom: 10px;
   }
 
   .map-status {

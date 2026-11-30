@@ -4,6 +4,8 @@ import {
   bboxOf,
   boundsOf,
   formatCoordinate,
+  formatLatitude,
+  formatLongitude,
   graticule,
   linePosition,
   panned,
@@ -103,6 +105,22 @@ describe('graticule', () => {
     expect(left).toBeCloseTo(0, 4)
     const top = linePosition('lat', boundsOf(SPAIN).maxLat, SPAIN)
     expect(top).toBeCloseTo(0, 4)
+  })
+})
+
+describe('edge labels', () => {
+  it('names the hemisphere from the sign, so an eastern longitude is not labelled west', () => {
+    // The first version took `Math.abs()` and printed "W" unconditionally, which put "2.00° W"
+    // on the east coast of Spain.
+    expect(formatLongitude(-4)).toBe('4.00° W')
+    expect(formatLongitude(2)).toBe('2.00° E')
+    expect(formatLatitude(36.76)).toBe('36.76° N')
+    expect(formatLatitude(-33.9)).toBe('33.90° S')
+  })
+
+  it('says nothing for a value that is not a number', () => {
+    expect(formatLongitude(Number.NaN)).toBe('')
+    expect(formatLatitude(undefined)).toBe('')
   })
 })
 
