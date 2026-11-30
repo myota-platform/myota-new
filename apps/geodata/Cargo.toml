@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2021"
 rust-version = "1.85"
 publish = false
-description = "MyOTA geodata service."
+description = "MyOTA geodata catalogue service."
 
 # The binary keeps the plain service name: it is what appears in logs, in ps, and
 # in the Kubernetes workload name.
@@ -19,3 +19,60 @@ name = "myota_geodata"
 path = "src/lib.rs"
 
 [dependencies]
+# HTTP. `json` only: no multipart, because uploads never pass through this service —
+# the API mints a presigned URL and the bytes go straight to object storage.
+axum = { version = "0.8", features = ["json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net", "sync"] }
+
+# Runtime queries rather than the compile-time macros: `cargo build` must not need a
+# migrated database, and PostGIS functions in a query string are outside what the
+# macros can check anyway.
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls",
+    "postgres",
+    "uuid",
+    "chrono",
+    "json",
+] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Pinned exactly to match `core`: uuids from 1.11 resolve transitive crates that
+# require Rust 1.89, and the repository's MSRV is 1.85.
+uuid = { version = "=1.10.0", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+
+# Verifying the access tokens `core` signs. The public half comes from
+# `/internal/auth/jwks`; see ADR-0008 and `auth`.
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+base64 = "0.22"
+
+# SigV4: the only thing between this service and Silo. Written here rather than
+# pulling an SDK because a presigned URL is forty lines of HMAC and an SDK is
+# fifteen crates.
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+
+# The S3 client. `blocking` is used inside `spawn_blocking` for the worker's
+# download, where a synchronous `Read` is what the streaming parser wants; the API
+# uses the async client for multipart calls.
+reqwest = { version = "0.11", default-features = false, features = [
+    "json",
+    "blocking",
+    "rustls-tls",
+] }
+
+# The transactional outbox and the job table, shared with `core` and `activity`.
+myota-ops = { path = "../../libs/ops/rust" }
+myota-limits = { path = "../../libs/limits/rust" }
+
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

@@ -310,3 +310,9 @@ CREATE TABLE IF NOT EXISTS geodata_audit_event (
 
 CREATE INDEX IF NOT EXISTS geodata_audit_event_entity ON geodata_audit_event (entity_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS geodata_audit_event_actor ON geodata_audit_event (actor_id, occurred_at DESC);
+
+-- A7: the multipart upload id storage assigned, recorded so a part can be signed and the
+-- upload completed without asking storage to list its open uploads. Without it, a second
+-- `sign part` call has no handle to sign with — the first version of the API returned it
+-- once and kept it in memory, which works until the replica that minted it restarts.
+ALTER TABLE upload_session ADD COLUMN IF NOT EXISTS upload_id text;

@@ -76,6 +76,10 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
         participant -> participantWeb "Browses places, activates, and tracks awards" "HTTPS"
         administrator -> adminWeb "Curates the catalogue and administers programmes" "HTTPS"
+        // A presigned URL is a capability the browser exercises itself: the bytes go from
+        // the client to storage, and the API's cost per upload is a few hundred bytes of
+        // JSON regardless of file size.
+        administrator -> objectStorage "Uploads or downloads a file with a presigned URL" "HTTPS"
 
         // ------------------------------------------------------------------
         // Relationships — front ends to gateway
@@ -196,15 +200,21 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // The import pipeline as a numbered flow. Steps run in declaration
         // order and must correspond to relationships declared above.
         dynamic myota "ImportPipeline" "An administrator imports a geodata source and publishes the result." {
-            administrator -> adminWeb "Creates an import and uploads parts directly to object storage"
-            adminWeb -> gateway "POST /v1/imports, then /complete"
-            gateway -> geodata "Creates the run and enqueues ops.job in one transaction"
-            geodata -> objectStorage "Streams and normalises the source"
-            geodata -> geoDb "Stages candidates, validates, scores conflation"
-            administrator -> adminWeb "Reviews candidates and promotes a selection"
-            adminWeb -> gateway "POST /v1/imports/{id}/promote"
-            gateway -> geodata "Promotes atomically, writes entities and outbox"
-            geodata -> geoDb "Commits entities with provenance"
+            administrator -> adminWeb "Opens an upload session for a source file"
+            adminWeb -> gateway "POST /v1/imports/uploads"
+            gateway -> geodata "Records the declared size and checksum, mints presigned part URLs"
+            administrator -> objectStorage "PUTs each part straight to storage"
+            adminWeb -> gateway "POST /v1/imports/uploads/{id}/complete"
+            gateway -> geodata "Assembles, reads the object back, verifies size and SHA-256, writes the snapshot"
+            administrator -> adminWeb "Starts a run from the snapshot"
+            adminWeb -> gateway "POST /v1/imports"
+            gateway -> geodata "Writes import_run and ops.job in one transaction"
+            geodata -> objectStorage "The worker claims the job and streams the object"
+            geodata -> geoDb "Stages candidates, validates geometry in PostGIS, scores conflation"
+            administrator -> adminWeb "Reviews candidates and decides each proposed match"
+            adminWeb -> gateway "POST /v1/imports/{id}/publish"
+            gateway -> geodata "Queues promotion of at most 300 candidates"
+            geodata -> geoDb "Promotes in one transaction: entities, provenance, outbox"
         }
 
         // Registration and activation, end to end.

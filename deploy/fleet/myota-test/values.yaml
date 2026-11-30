@@ -38,6 +38,20 @@ services:
       # The pooler, never `myota-core-postgres`: the NetworkPolicy is what enforces it
       # and the audit trail is what proves it.
       host: myota-core-pgbouncer
+  geodata:
+    enabled: true
+    database:
+      host: myota-geo-pgbouncer
+    # Object storage is the test environment's own buckets. The credential is the
+    # `s3-credentials` Secret, applied by hand from `secrets/…sops.yaml`; until it is, the
+    # service starts and refuses an upload with a sentence saying so rather than failing
+    # to start.
+    storage:
+      endpoint: http://silo.silo.svc.cluster.local:9000
+      # Presigned URLs are signed for the host a browser can reach. Signing against the
+      # in-cluster address produces a URL whose signature no browser can satisfy.
+      signingEndpoint: https://silo-api.spainip.es
+      bucketImports: myota-test-imports
   gateway:
     enabled: true
 

@@ -166,6 +166,46 @@ services:
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 512Mi}
+  geodata:
+    enabled: false
+    replicas: 2
+    port: 8080
+    logLevel: info
+    # The catalogue, the import pipeline and the review queue. `programme_id` and
+    # `actor_id` are opaque uuids: `core` owns those rows, and no foreign key crosses the
+    # database boundary (ADR-0001).
+    database:
+      host: ""
+      port: 6432
+      name: myota_geo
+      user: myota
+      secretName: myota-geo-db-credentials
+      secretKey: app-password
+    coreUrl: http://core:8080
+    # The same `clients.json` core holds; this service reads its own entry from it.
+    serviceClientsSecretName: myota-core-service-clients
+    # Object storage. Left empty in the chart's default values so a database-only render
+    # needs no bucket; an environment that has one sets these in its own values.
+    #
+    # `endpoint` is the in-cluster address for reads and multipart calls; `signingEndpoint`
+    # is the public one, because a presigned URL's signature covers its Host and a browser
+    # cannot resolve a ClusterIP.
+    storage:
+      endpoint: ""
+      signingEndpoint: ""
+      region: us-east-1
+      bucketImports: ""
+      secretName: s3-credentials
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 768Mi}
+    # The worker is the only CPU-bound process: one import saturates a core, so it gets its
+    # own pod and a memory ceiling rather than sharing the API's.
+    worker:
+      replicas: 1
+      resources:
+        requests: {cpu: 250m, memory: 512Mi}
+        limits: {memory: 1536Mi}
   gateway:
     enabled: false
     replicas: 2

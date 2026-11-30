@@ -124,6 +124,17 @@ For each valid candidate, find published entities within a distance band using t
 GiST index, then compute a similarity score and store it with a **reason payload**
 so the reviewer can see *why* a match was proposed.
 
+The score combines name similarity (`pg_trgm`'s `similarity`, the index behind
+catalogue search), distance and type agreement. **A match scoring at or above 0.5 is
+written as `unresolved` and blocks publication until a reviewer decides it**; anything
+weaker is not recorded at all, because a row per candidate would make every import look
+like it needs thousands of decisions.
+
+The weights are currently constants in `processing.rs` — 0.5 name, 0.4 distance, 0.1 type —
+and every `reason` payload records them, so a score is reproducible. The design says they
+belong to the programme's policy, which needs a projection of `core`'s policy versions;
+that is filed as a follow-up rather than pretended.
+
 ```sql
 -- candidate set: bounding-box prefilter, then exact distance
 SELECT e.id, ST_Distance(e.centroid, c.geom) AS metres
@@ -133,11 +144,7 @@ SELECT e.id, ST_Distance(e.centroid, c.geom) AS metres
    AND ST_DWithin(e.centroid, c.geom, $radius);
 ```
 
-The score combines name similarity, distance, and type agreement, and its weights
-are **configuration, not constants** — they belong to the programme's policy,
-because "same name" means different things for a lighthouse and a mountain range.
-`conflation_candidate` stores the finished `score` plus the components that
-produced it:
+`conflation_candidate` stores the finished `score` plus the components that produced it:
 
 ```
 conflation_candidate
@@ -147,50 +154,84 @@ conflation_candidate
 ```
 
 The legacy system also persisted a `similarity` value on
-`conflation_candidate` (`geo/001_geodata_baseline.sql`), so the shape is familiar;
-what changes is that the weights are explicit policy and the reason is retained
-rather than implied.
+`conflation_candidate` (`geo/001_geodata_baseline.sql`), so the shape is familiar; what
+changes is that the reason is retained rather than implied, and the weights used are in it.
+
+**Where the weights come from, honestly:** they are constants today (0.5 name, 0.4
+distance, 0.1 type), recorded in every `reason`, and the same for every programme. The
+design says they belong to the programme's policy — "same name" means different things for
+a lighthouse and a mountain range — which needs `geodata` to hold a projection of `core`'s
+published policy versions, and that projection needs the event feed X14 records as
+missing. Until then, per-programme weights are a filed follow-up rather than a claim.
 
 ### Stage 5 — Publish
 
-The administrator reviews and promotes. Promotion is **atomic per request** and
-capped at 300 candidates, which keeps the transaction bounded and the failure
-mode obvious.
+The administrator reviews and publishes. Publication is **atomic per batch** and capped at
+300 candidates, which keeps the transaction bounded and the failure mode obvious.
 
 ```
-POST /v1/imports/{id}/promote   { candidateIds: [...], target: published|candidate }
+POST /v1/imports/{id}/publish   { maxCandidates: 300 }   → 202, the run moves to
+                                                            running with stage=publish
 ```
 
-One transaction:
+Refused with `409` while any candidate has an `unresolved` match, naming the count: a run
+with an undecided merge would double the catalogue. Refused with `400` above 300 rather
+than clamped — a caller that asked for 1 000 believes it is publishing 1 000.
 
-1. verify every candidate is in a reviewable state;
-2. for each, insert or update `entity`, write `entity_provenance`;
-3. write one `geodata.entity.published.v1` per promoted entity to the outbox;
-4. update counters on `import_run`;
-5. set `stage=publish`, `status=completed` when nothing remains.
+The worker then promotes in batches. One transaction per batch:
 
-If any step fails, nothing is published. The legacy system promoted candidates
-one at a time through a durable queue, which meant a partially published run
-that had to be reconciled by hand.
+1. select up to `maxCandidates` candidates that are `valid` and decided (`new` or `merge`),
+   with `FOR UPDATE SKIP LOCKED`;
+2. for each: insert an `entity` (or update the merged one, bumping `revision`), write
+   `entity_provenance` with the snapshot and the source's feature id, mark the candidate
+   `promoted`;
+3. write one `geodata.entity.published.v1` per entity to the outbox;
+4. commit. When the last batch promotes nothing, the run becomes `published` and
+   `geodata.import.completed.v1` is written.
+
+If any step fails, nothing in that batch is published — the entities, the provenance and the
+events share one transaction, which is what makes a failed promotion publish exactly zero
+events rather than a prefix of them. The legacy system promoted candidates one at a time
+through a durable queue, which meant a partially published run that had to be reconciled by
+hand.
+
+### Which adapters exist
+
+**GeoJSON** (`FeatureCollection`) is read, streamed feature by feature. The others in the
+contract's `format` enum — shapefile zip, KML, GPX, PBF, ArcGIS, WFS, CSV-WKT — are refused
+when a run starts, with an `import_error` code `format.unsupported` naming the format, so a
+run never sits in `review` with an empty candidate list. Each is its own adapter and its own
+chunk; `geozero` is the intended parser for the binary formats.
+
+A feature's category comes from `properties.category` (or `category_code`), and its name
+from `properties.name` (or `NAME`). Both are validated against the catalogue
+(`GET /v1/categories`): an unknown or retired code marks the candidate invalid with
+`category.unknown`, because an entity whose category no programme accepts is an entity
+nobody can classify.
 
 ## State machine
 
-Five non-terminal states plus one terminal `failed`. Each has a writer and a meaning.
+The states are the `import_run.status` values the schema constrains, because that
+constraint is the mechanism and a document naming states the database rejects is a document
+that lies. Three names in this document differ from an earlier sketch — `queued` is
+`uploaded`, `publishing` is `running` with `stage = publish`, and `completed` is
+`published` — and the table below is the one the code implements.
 
 ```
-queued ──► running ──► review ──► publishing ──► completed
-  │           │          │           │
-  └───────────┴──────────┴───────────┴──► failed (terminal, with reason)
+uploaded ──► running ──► review ──► running(stage=publish) ──► published
+    │           │          │                │
+    └───────────┴──────────┴────────────────┴──► failed | cancelled (terminal)
 ```
 
 | State | Meaning | Set by |
 | --- | --- | --- |
-| `queued` | Run created, waiting for a worker | API, on upload complete |
-| `running` | Worker is normalising/validating/conflating | worker, on claim |
-| `review` | Candidates ready, awaiting an administrator | worker, on success |
-| `publishing` | Promotion transaction in flight | API, on promote |
-| `completed` | All candidates resolved | API, after promote |
-| `failed` | Unrecoverable error, reason recorded | worker or API |
+| `uploaded` | Run created, job written in the same transaction | API, on `POST /v1/imports` |
+| `running` | Worker is normalising, validating, conflating | worker, on claim |
+| `review` | Candidates staged, awaiting an administrator | worker, on success |
+| `running` (`stage=publish`) | Promotion batches in flight | API, on publish |
+| `published` | Every promotable candidate promoted | worker, after the last batch |
+| `failed` | Unrecoverable error, with an `import_error` naming it | worker or API |
+| `cancelled` | Stopped on request; candidates discarded | API |
 
 The legacy machine had `UPLOAD_PENDING`, `QUEUED`, `PROCESSING`, `CANCELLING`,
 `CANCELLED`, `PREPROCESSED`, `PREPROCESSED_WITH_ERRORS`, `COMPLETED`,
@@ -199,10 +240,10 @@ The legacy machine had `UPLOAD_PENDING`, `QUEUED`, `PROCESSING`, `CANCELLING`,
 anywhere in the codebase. Errors are a count on the run plus rows in
 `import_error`, not a separate state.
 
-Cancellation is a flag, not a state: `cancel_requested_at` is set by the API, the
-worker checks it between batches, and the run ends in `failed` with reason
-`cancelled`. This removes a state and two transitions without losing the
-capability.
+Cancellation is a **flag the worker reads**, and the flag is the status itself: the API sets
+`cancelled`, and the worker checks the run's status between batches and stops. There is no
+`cancelling` state and no queue to drain — a 4 000-feature import stops within one batch of
+the request, and the batch is bounded by `MAX_PREPROCESS_BATCH_FEATURES`.
 
 ```mermaid
 stateDiagram-v2

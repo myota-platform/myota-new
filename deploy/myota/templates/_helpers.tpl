@@ -33,3 +33,68 @@ app.kubernetes.io/part-of: myota
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
+
+{{- define "myota.geodata.env" -}}
+{{- $geo := .geo }}
+{{- $storage := $geo.storage | default dict }}
+- name: GEODATA_LISTEN_ADDR
+  value: "0.0.0.0:{{ $geo.port }}"
+- name: GEODATA_CORE_URL
+  value: {{ $geo.coreUrl | quote }}
+- name: GEODATA_SERVICE_NAME
+  value: "geodata"
+- name: GEODATA_TOKEN_ISSUER
+  value: "myota-core"
+# Discrete variables rather than a DSN, so the password is a Secret reference and
+# everything else is readable configuration.
+- name: GEODATA_DB_HOST
+  value: {{ $geo.database.host | quote }}
+- name: GEODATA_DB_PORT
+  value: {{ $geo.database.port | quote }}
+- name: GEODATA_DB_NAME
+  value: {{ $geo.database.name | quote }}
+- name: GEODATA_DB_USER
+  value: {{ $geo.database.user | quote }}
+- name: GEODATA_DB_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $geo.database.secretName }}
+      key: {{ $geo.database.secretKey }}
+# The same `clients.json` core reads. This service picks its own entry out of it, so one
+# Secret describes both sides of the client-credentials exchange. Optional: without it,
+# internal calls are refused rather than trusted.
+- name: GEODATA_SERVICE_CLIENTS
+  valueFrom:
+    secretKeyRef:
+      name: {{ $geo.serviceClientsSecretName }}
+      key: clients.json
+      optional: true
+{{- if $storage.endpoint }}
+- name: GEODATA_S3_ENDPOINT
+  value: {{ $storage.endpoint | quote }}
+- name: GEODATA_S3_SIGNING_ENDPOINT
+  value: {{ $storage.signingEndpoint | quote }}
+- name: GEODATA_S3_REGION
+  value: {{ $storage.region | default "us-east-1" | quote }}
+- name: GEODATA_S3_BUCKET_IMPORTS
+  value: {{ $storage.bucketImports | quote }}
+# A credential, so from the Secret — and optional, so an environment that has not
+# provisioned Silo yet still starts and says what is missing.
+- name: GEODATA_S3_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ $storage.secretName | default "s3-credentials" }}
+      key: access-key
+      optional: true
+- name: GEODATA_S3_SECRET_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ $storage.secretName | default "s3-credentials" }}
+      key: secret-key
+      optional: true
+{{- end }}
+- name: RUST_LOG
+  value: {{ $geo.logLevel | default "info" | quote }}
+- name: GEODATA_LOG_LEVEL
+  value: {{ $geo.logLevel | default "info" | quote }}
+{{- end }}

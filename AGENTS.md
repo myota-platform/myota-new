@@ -1133,6 +1133,42 @@ for the key, that choosing an option sends the whole set, that the two refusals 
 before the request, and that a failed list is reported. `web/admin/src/components/` and
 `src/views/*.test.js` are the examples; the a11y gate in §7 runs over the result.
 
+## 19. An import is staged, reviewed, and published in bounded batches
+
+Geodata enters the catalogue through one pipeline, and the pipeline's guarantees are
+mechanisms rather than intentions.
+
+- **Uploads never pass through an API replica.** The API mints a presigned URL for
+  `imports/<uploadId>/source`; the bytes go from the client to Silo. The signature covers
+  the path, the method and the expiry, which is what confines an upload to its own session.
+  Signing uses the **public** endpoint because the signature covers `Host`; reads and
+  multipart calls use the in-cluster one. Getting those two backwards fails as
+  `403 SignatureDoesNotMatch`, which names nothing.
+- **The completion call is the trust boundary.** Size and SHA-256 are declared when the
+  session opens and verified by reading the assembled object back. A mismatch is `409` and
+  aborts the session; an import must never be the thing that discovers the bytes were wrong.
+- **Validation never aborts a run.** A malformed feature becomes an `import_error` row and
+  an invalid candidate, so one pass produces a complete report. A self-intersecting ring is
+  repaired with `ST_MakeValid` and recorded as a **warning** — the source is usually right
+  about where the place is and wrong about the winding.
+- **Conflation proposes; a human decides.** A match at or above 0.5 is written `unresolved`
+  and blocks publication; below it the candidate is new and needs no decision. Every score
+  carries its components and the weights that produced it.
+- **Publication is one transaction per batch of at most 300.** Entities, provenance, the
+  outbox events and the candidate states commit together. A failed batch publishes nothing —
+  not a prefix of the events. A run publishes only when every candidate is decided.
+- **The job is the queue.** `import_run` and its `ops.job` row are written in one
+  transaction; the worker claims with `FOR UPDATE SKIP LOCKED` and a lease, so a killed
+  replica's job is reclaimed rather than stuck. ADR-0004 is why there is no broker.
+- **Cancellation is the status the worker reads between batches.** No `cancelling` state,
+  no drain. A cancelled run's candidates are discarded; a published run refuses cancellation
+  because its entities exist.
+
+The state names are the DDL's (`uploaded`, `running`, `review`, `published`, `failed`,
+`cancelled`); `publishing` and `completed` from the design sketch are `running` with
+`stage = publish` and `published`. A document naming a state the constraint rejects is a
+document that lies — see [docs/architecture/geodata-imports.md](docs/architecture/geodata-imports.md).
+
 ## Findings from rebuilding this design
 
 These are the concrete problems found in the previous implementation and the

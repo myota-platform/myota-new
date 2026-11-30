@@ -93,6 +93,8 @@ checks-contracts:
 	@python3 tools/compose_contracts.py --check
 	@echo "==> tools/test_compose_contracts.py"
 	@python3 tools/test_compose_contracts.py
+	@echo "==> tools/gen_core_contract.py --check --all"
+	@python3 tools/gen_core_contract.py --check --all
 	@echo "==> tools/gen_gateway_assets.py --check"
 	@python3 tools/gen_gateway_assets.py --check
 	@echo "==> tools/gen_gateway_routes.py --check"
