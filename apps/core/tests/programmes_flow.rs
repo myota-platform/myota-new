@@ -60,6 +60,21 @@ fn programme_body(slug: &str) -> Value {
     })
 }
 
+/// A valid composed policy: the minimum-contact rule and a repeat-contact window.
+fn policy_rules(days: i64) -> Value {
+    json!({
+        "items": [
+            { "rule": "activation.minimum_qsos", "params": { "count": 10 } },
+            { "rule": "qso.duplicate_window_days", "params": { "days": days } }
+        ]
+    })
+}
+
+/// The body of a policy draft.
+fn draft_body(days: i64) -> Value {
+    json!({ "rules": policy_rules(days) })
+}
+
 /// A slug no other run will collide with.
 fn unique_slug(prefix: &str) -> String {
     format!("{prefix}-{}", &Uuid::new_v4().simple().to_string()[..12])
@@ -99,7 +114,7 @@ async fn a_published_policy_version_cannot_be_edited() {
         .send(
             "POST",
             &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
-            Some(json!({ "rules": { "minimumDistanceKm": 0, "duplicateWindowDays": 1 } })),
+            Some(draft_body(1)),
             &[("cookie", operator.cookie.clone())],
         )
         .await;
@@ -172,7 +187,10 @@ async fn a_published_policy_version_cannot_be_edited() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{policy}");
-    assert_eq!(policy["rules"]["duplicateWindowDays"], 1);
+    assert_eq!(
+        policy["rules"]["items"][1]["params"]["days"], 1,
+        "the published version carries the composition: {policy}"
+    );
 
     // Publishing the same draft twice is refused: a published draft is finished.
     operator.freshen(&harness).await;
@@ -191,7 +209,7 @@ async fn a_published_policy_version_cannot_be_edited() {
         .send(
             "POST",
             &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
-            Some(json!({ "rules": { "duplicateWindowDays": 3 } })),
+            Some(draft_body(3)),
             &[("cookie", operator.cookie.clone())],
         )
         .await;
@@ -712,7 +730,7 @@ async fn a_draft_must_be_approved_before_it_can_be_published() {
         .send(
             "POST",
             &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
-            Some(json!({ "rules": { "duplicateWindowDays": 1 } })),
+            Some(draft_body(1)),
             &[("cookie", operator.cookie.clone())],
         )
         .await;
@@ -772,7 +790,7 @@ async fn a_draft_must_be_approved_before_it_can_be_published() {
         .send(
             "POST",
             &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
-            Some(json!({ "rules": { "duplicateWindowDays": 9 } })),
+            Some(draft_body(9)),
             &[("cookie", operator.cookie.clone())],
         )
         .await;
@@ -829,7 +847,7 @@ async fn the_administrator_list_of_drafts_is_cursored() {
             .send(
                 "POST",
                 &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
-                Some(json!({ "rules": { "index": index } })),
+                Some(draft_body(i64::from(index) + 1)),
                 &[("cookie", operator.cookie.clone())],
             )
             .await;
@@ -930,7 +948,7 @@ async fn a_draft_can_be_corrected_until_it_is_submitted() {
         .send(
             "POST",
             &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
-            Some(json!({ "rules": { "duplicateWindowDays": 1 } })),
+            Some(draft_body(1)),
             &[("cookie", operator.cookie.clone())],
         )
         .await;
@@ -943,12 +961,12 @@ async fn a_draft_can_be_corrected_until_it_is_submitted() {
         .send(
             "PATCH",
             &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}"),
-            Some(json!({ "rules": { "duplicateWindowDays": 2 } })),
+            Some(draft_body(2)),
             &[("cookie", operator.cookie.clone())],
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["rules"]["duplicateWindowDays"], 2);
+    assert_eq!(body["rules"]["items"][1]["params"]["days"], 2, "{body}");
     assert_eq!(
         body["version"], draft["version"],
         "a correction must not consume a version number"
@@ -967,7 +985,7 @@ async fn a_draft_can_be_corrected_until_it_is_submitted() {
         .send(
             "PATCH",
             &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}"),
-            Some(json!({ "rules": { "duplicateWindowDays": 9 } })),
+            Some(draft_body(9)),
             &[("cookie", operator.cookie.clone())],
         )
         .await;
@@ -1044,7 +1062,7 @@ async fn the_published_version_history_is_listed_newest_first() {
             .send(
                 "POST",
                 &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
-                Some(json!({ "rules": { "duplicateWindowDays": window } })),
+                Some(draft_body(window)),
                 &[("cookie", operator.cookie.clone())],
             )
             .await;
@@ -1086,7 +1104,7 @@ async fn the_published_version_history_is_listed_newest_first() {
     let items = body["items"].as_array().expect("items");
     assert_eq!(items.len(), 2, "{body}");
     assert_eq!(items[0]["version"], 2, "newest first");
-    assert_eq!(items[0]["rules"]["duplicateWindowDays"], 3);
+    assert_eq!(items[0]["rules"]["items"][1]["params"]["days"], 3);
     assert_eq!(items[1]["version"], 1);
 }
 
@@ -1190,4 +1208,360 @@ async fn the_programme_list_is_stable_under_inserts() {
             "the row inserted mid-pagination slipped into page two"
         );
     }
+}
+
+// ── the rule catalogue ────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_rule_catalogue_is_served_to_the_composer() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "rules-catalogue").await;
+
+    let (status, _, body) = harness
+        .send(
+            "GET",
+            "/v1/admin/programme-rules",
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["version"], 1, "{body}");
+
+    let items = body["items"].as_array().expect("items");
+    let ids: Vec<&str> = items
+        .iter()
+        .map(|rule| rule["id"].as_str().unwrap_or_default())
+        .collect();
+    for expected in [
+        "activation.minimum_qsos",
+        "activation.utc_day_window",
+        "qso.duplicate_window_days",
+        "qso.allowed_bands",
+        "points.per_activation",
+    ] {
+        assert!(ids.contains(&expected), "{expected} missing from {ids:?}");
+    }
+
+    // Every rule carries what a composer needs to render it without a second source: a
+    // label, a sentence, and parameters with kinds and defaults.
+    for rule in items {
+        assert!(
+            !rule["label"].as_str().unwrap_or_default().is_empty(),
+            "{rule}"
+        );
+        assert!(
+            !rule["description"].as_str().unwrap_or_default().is_empty(),
+            "{rule}"
+        );
+        for param in rule["params"].as_array().expect("params") {
+            assert!(
+                ["integer", "band_list", "mode_list"].contains(&param["kind"].as_str().unwrap()),
+                "{param}"
+            );
+            assert!(
+                param.get("default").is_some(),
+                "every parameter has a default: {param}"
+            );
+        }
+    }
+
+    // Reads do not need freshness, and the section needs its scope.
+    let email = Harness::email("rules-support");
+    let provisioned = harness
+        .provision(&email, "an-administrator-passphrase")
+        .await;
+    let session = harness
+        .sign_in(&email, "an-administrator-passphrase", &provisioned.secret)
+        .await;
+    sqlx::query(
+        "UPDATE account_role SET role_code = 'support', updated_at = now()
+          WHERE account_id = (SELECT id FROM account WHERE email = $1)",
+    )
+    .bind(&email)
+    .execute(&harness.pool)
+    .await
+    .expect("reducing the role");
+    let (status, _, body) = harness
+        .send(
+            "GET",
+            "/v1/admin/programme-rules",
+            None,
+            &[("cookie", session.cookie)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn a_free_form_policy_is_refused_with_the_shape_it_wants() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "rules-freeform").await;
+    let slug = unique_slug("freeform");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id");
+
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+            Some(json!({ "rules": { "duplicateWindowDays": 1 } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let detail = body["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("items"), "{detail}");
+    assert!(
+        detail.contains("duplicateWindowDays"),
+        "the key is named: {detail}"
+    );
+}
+
+#[tokio::test]
+async fn a_policy_citing_an_unknown_rule_is_refused_by_id() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "rules-unknown").await;
+    let slug = unique_slug("unknown-rule");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id");
+
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+            Some(json!({ "rules": { "items": [{ "rule": "qso.duplicate_window_day" }] } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("qso.duplicate_window_day"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn an_excluded_pair_is_refused_naming_both_rules() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "rules-excluded").await;
+    let slug = unique_slug("excluded");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id");
+
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+            Some(json!({ "rules": { "items": [
+                { "rule": "activation.utc_day_window" },
+                { "rule": "activation.max_duration_hours", "params": { "hours": 12 } }
+            ] } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let detail = body["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("activation.utc_day_window"), "{detail}");
+    assert!(detail.contains("activation.max_duration_hours"), "{detail}");
+}
+
+#[tokio::test]
+async fn correcting_a_draft_to_a_composition_is_accepted_and_a_bad_one_is_not() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "rules-correct").await;
+    let slug = unique_slug("rules-correct");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    let (status, _, draft) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+            Some(draft_body(1)),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id = draft["id"].as_str().expect("an id");
+
+    // Out of range: the refusal names the rule and the bounds.
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}"),
+            Some(json!({ "rules": { "items": [
+                { "rule": "qso.duplicate_window_days", "params": { "days": 400 } }
+            ] } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("between 1 and 30"),
+        "{body}"
+    );
+
+    // A composition that replaces the whole set is accepted.
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}"),
+            Some(json!({ "rules": { "items": [
+                { "rule": "activation.minimum_qsos", "params": { "count": 4 } },
+                { "rule": "qso.allowed_bands", "params": { "bands": ["40m", "20m"] } }
+            ] } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rules"]["items"][0]["params"]["count"], 4);
+    assert_eq!(body["rules"]["items"][1]["params"]["bands"][1], "20m");
+}
+
+#[tokio::test]
+async fn a_draft_written_before_the_catalogue_is_refused_at_submit() {
+    // A draft can predate a change to the rules, because the rows outlive the code that
+    // wrote them. Submitting for review is the first moment another person is asked to
+    // approve them, so the check runs there as well as on write.
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "rules-legacy").await;
+    let slug = unique_slug("legacy-draft");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id: Uuid = programme["id"]
+        .as_str()
+        .expect("an id")
+        .parse()
+        .expect("uuid");
+
+    let draft_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO programme_policy_draft (id, programme_id, version, rules, status)
+         VALUES ($1, $2, 1, $3, 'draft')",
+    )
+    .bind(draft_id)
+    .bind(programme_id)
+    .bind(json!({ "duplicateWindowDays": 1 }))
+    .execute(&harness.pool)
+    .await
+    .expect("inserting a legacy draft");
+
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/submit"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("items"),
+        "{body}"
+    );
+
+    // Still a draft: a refusal must not move it.
+    let stored: String =
+        sqlx::query_scalar("SELECT status FROM programme_policy_draft WHERE id = $1")
+            .bind(draft_id)
+            .fetch_one(&harness.pool)
+            .await
+            .expect("the draft");
+    assert_eq!(stored, "draft");
+}
+
+#[tokio::test]
+async fn a_composed_policy_publishes_and_the_public_read_carries_it() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "rules-publish").await;
+    let slug = unique_slug("composed");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    let composed = json!({ "items": [
+        { "rule": "activation.minimum_qsos", "params": { "count": 10 } },
+        { "rule": "activation.utc_day_window" },
+        { "rule": "activation.zone_vertical_metres", "params": { "metres": 25 } },
+        { "rule": "qso.duplicate_window_days", "params": { "days": 1 } },
+        { "rule": "qso.allowed_modes", "params": { "modes": ["CW", "SSB", "FT8"] } },
+        { "rule": "points.per_activation", "params": { "points": 10 } }
+    ] });
+
+    let (status, _, draft) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+            Some(json!({ "rules": composed })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id = draft["id"].as_str().expect("an id").to_string();
+
+    for action in ["submit", "approve"] {
+        let (status, _, body) = harness
+            .send(
+                "POST",
+                &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/{action}"),
+                None,
+                &[("cookie", operator.cookie.clone())],
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{action}: {body}");
+    }
+
+    operator.freshen(&harness).await;
+    let (status, _, version) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/publish"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{version}");
+    assert_eq!(
+        version["rules"], composed,
+        "the version is what was composed"
+    );
+
+    let (status, _, policy) = harness
+        .send(
+            "GET",
+            &format!("/v1/programmes/{slug}/policy"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{policy}");
+    assert_eq!(policy["rules"], composed, "{policy}");
 }

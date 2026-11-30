@@ -44,6 +44,7 @@ use crate::http::{
 };
 use crate::outbox;
 use crate::problem::{Problem, ProblemType};
+use crate::programme_rules;
 
 /// The scope that permits defining programmes.
 pub const SCOPE_PROGRAMMES_MANAGE: &str = "programmes.manage";
@@ -110,6 +111,8 @@ pub(crate) fn routes() -> Router<AppState> {
             post(publish_policy_draft),
         )
         // ── public ────────────────────────────────────────────────────────────
+        // The rule catalogue the composer builds a policy from. A read, so no freshness.
+        .route("/v1/admin/programme-rules", get(list_programme_rules))
         .route("/v1/programmes", get(list_public_programmes))
         .route("/v1/programmes/{slug}", get(read_public_programme))
         .route("/v1/programmes/{slug}/content", get(list_public_content))
@@ -1034,12 +1037,7 @@ async fn create_policy_draft(
     }
 
     let Json(payload) = body.map_err(body_problem)?;
-    if !payload.rules.is_object() {
-        return Err(Problem::new(
-            ProblemType::ValidationFailed,
-            "rules must be a JSON object.",
-        ));
-    }
+    checked_rules(&payload.rules)?;
 
     let draft_id = Uuid::new_v4();
     let version: i32 = sqlx::query_scalar(
@@ -1085,12 +1083,7 @@ async fn update_policy_draft(
     require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
 
     let Json(payload) = body.map_err(body_problem)?;
-    if !payload.rules.is_object() {
-        return Err(Problem::new(
-            ProblemType::ValidationFailed,
-            "rules must be a JSON object.",
-        ));
-    }
+    checked_rules(&payload.rules)?;
 
     let draft = load_draft(&state.pool, programme_id, draft_id).await?;
     if draft.published_at.is_some() {
@@ -1271,6 +1264,10 @@ async fn publish_policy_draft(
         ));
     }
 
+    // The freeze. Whatever this check passes becomes immutable, so it runs on the exact
+    // bytes about to be frozen rather than trusting that they were valid when written.
+    checked_rules(&draft.rules)?;
+
     let version_id = Uuid::new_v4();
     let mut transaction = state.pool.begin().await.map_err(internal)?;
 
@@ -1365,6 +1362,13 @@ async fn transition_draft(
         ));
     }
 
+    // A draft can predate a change to the catalogue, so its stored rules are checked here
+    // as well as on write: submitting for review is the first moment somebody asks another
+    // person to approve them.
+    if matches!(transition, DraftTransition::Submit) {
+        checked_rules(&draft.rules)?;
+    }
+
     let (required_from, new_status) = match &transition {
         DraftTransition::Submit => ("draft", "in_review"),
         DraftTransition::Approve => ("in_review", "approved"),
@@ -1429,6 +1433,37 @@ struct PageQuery {
     limit: Option<i64>,
     /// `draft`, `active` or `archived` — honoured only for an administrator.
     status: Option<String>,
+}
+
+/// `GET /v1/admin/programme-rules`
+///
+/// The vocabulary a policy is composed from, with every rule's parameters, defaults, ranges
+/// and options. The console builds its composer from this rather than carrying rule names
+/// of its own — the same reason the category picker reads the catalogue.
+async fn list_programme_rules(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    Ok(Json(serde_json::json!({
+        "version": programme_rules::VERSION,
+        "items": programme_rules::catalogue_view(),
+    }))
+    .into_response())
+}
+
+/// Refuses a policy that is not a composition of the rule catalogue.
+///
+/// Called where a policy is **written** — draft creation and correction — and again where
+/// it is submitted and published. The second pair matters because a draft can predate a
+/// rule change: validating only on write would let an old draft become an immutable version
+/// that nothing can evaluate.
+fn checked_rules(rules: &serde_json::Value) -> Result<(), Problem> {
+    programme_rules::validate(rules)
+        .map_err(|message| Problem::new(ProblemType::ValidationFailed, message))
 }
 
 /// `GET /v1/programmes`

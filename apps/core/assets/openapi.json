@@ -2404,6 +2404,96 @@
         }
       }
     },
+    "/v1/admin/programme-rules": {
+      "get": {
+        "operationId": "core.adminProgrammes.listRules",
+        "summary": "The rule catalogue",
+        "description": "Every rule a programme policy may be composed from, with its parameters,\ndefaults, ranges and allowed values.\n\nThe catalogue is **code** in `core`, not configuration: adding a rule is a\nchange with a test in one commit, and a rule that exists without behaviour\nis a name rather than a control. A policy that cites a rule absent from this\nlist is refused, which is the point — the previous free-form JSON accepted\n`minimumQsoDistanceKm` and `min_distance` as two unrelated policies that\nmeant nothing to any code.\n\nRead-only and un-fresh: this is vocabulary, not a decision.\n",
+        "tags": [
+          "programmes"
+        ],
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The catalogue, in group order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgrammeRuleCatalogue"
+                },
+                "example": {
+                  "version": 1,
+                  "items": [
+                    {
+                      "id": "activation.minimum_qsos",
+                      "group": "activation",
+                      "label": "Minimum contacts",
+                      "description": "An activation counts only when it has at least this many valid contacts.",
+                      "provenance": "POTA requires 10",
+                      "excludes": [],
+                      "params": [
+                        {
+                          "name": "count",
+                          "label": "Contacts",
+                          "kind": "integer",
+                          "default": 10,
+                          "minimum": 1,
+                          "maximum": 1000
+                        }
+                      ]
+                    },
+                    {
+                      "id": "qso.allowed_bands",
+                      "group": "qso",
+                      "label": "Bands",
+                      "description": "Only contacts on these bands count.",
+                      "provenance": "SOTA band plan",
+                      "excludes": [],
+                      "params": [
+                        {
+                          "name": "bands",
+                          "label": "Bands that count",
+                          "kind": "band_list",
+                          "default": [
+                            "160m",
+                            "80m",
+                            "60m",
+                            "40m",
+                            "30m",
+                            "20m"
+                          ],
+                          "options": [
+                            "160m",
+                            "80m",
+                            "60m",
+                            "40m",
+                            "30m",
+                            "20m"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemUnauthorized"
+          },
+          "403": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemForbidden"
+          }
+        }
+      }
+    },
     "/v1/admin/programmes": {
       "post": {
         "operationId": "core.adminProgrammes.create",
@@ -3273,8 +3363,20 @@
               },
               "example": {
                 "rules": {
-                  "minimumQsoDistanceKm": 0,
-                  "duplicateWindowDays": 1
+                  "items": [
+                    {
+                      "rule": "activation.minimum_qsos",
+                      "params": {
+                        "count": 10
+                      }
+                    },
+                    {
+                      "rule": "qso.duplicate_window_days",
+                      "params": {
+                        "days": 1
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -3364,8 +3466,23 @@
               },
               "example": {
                 "rules": {
-                  "minDistanceM": 100,
-                  "activationWindowDays": 30
+                  "items": [
+                    {
+                      "rule": "activation.minimum_qsos",
+                      "params": {
+                        "count": 10
+                      }
+                    },
+                    {
+                      "rule": "activation.utc_day_window"
+                    },
+                    {
+                      "rule": "points.per_activation",
+                      "params": {
+                        "points": 10
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -7383,8 +7500,176 @@
         ],
         "properties": {
           "rules": {
+            "$ref": "#/components/schemas/PolicyRules"
+          }
+        },
+        "example": {
+          "rules": {
+            "items": [
+              {
+                "rule": "activation.minimum_qsos",
+                "params": {
+                  "count": 10
+                }
+              },
+              {
+                "rule": "activation.utc_day_window"
+              },
+              {
+                "rule": "qso.duplicate_window_days",
+                "params": {
+                  "days": 1
+                }
+              }
+            ]
+          }
+        }
+      },
+      "PolicyRules": {
+        "type": "object",
+        "description": "A policy, composed from the catalogue at `GET /v1/admin/programme-rules`.\n\n`items` is ordered and holds at least one rule: a programme that accepts\nevery activation is one whose awards mean nothing. A rule appears once, its\nparameters come from the catalogue, and two rules the catalogue marks as\nmutually exclusive cannot both be present.\n",
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/PolicyRule"
+            }
+          }
+        }
+      },
+      "PolicyRule": {
+        "type": "object",
+        "required": [
+          "rule"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "rule": {
+            "type": "string",
+            "description": "A catalogue rule id, e.g. `activation.minimum_qsos`.",
+            "examples": [
+              "activation.minimum_qsos"
+            ]
+          },
+          "params": {
             "type": "object",
-            "additionalProperties": true
+            "additionalProperties": true,
+            "description": "The rule's parameters, as the catalogue declares them. Omitted parameters take the catalogue default."
+          }
+        }
+      },
+      "ProgrammeRuleCatalogue": {
+        "type": "object",
+        "required": [
+          "version",
+          "items"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Bumped when a rule id changes meaning."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgrammeRule"
+            }
+          }
+        }
+      },
+      "ProgrammeRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "group",
+          "label",
+          "description",
+          "provenance",
+          "params"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z_]+\\.[a-z0-9_]+$"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "activation",
+              "qso",
+              "scoring"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "string",
+            "description": "The programme whose published rule this is derived from."
+          },
+          "excludes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rule ids this one cannot be combined with."
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgrammeRuleParam"
+            }
+          }
+        }
+      },
+      "ProgrammeRuleParam": {
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "integer",
+              "band_list",
+              "mode_list"
+            ]
+          },
+          "default": {
+            "description": "The value a policy gets when it omits the parameter."
+          },
+          "minimum": {
+            "type": "integer",
+            "description": "For `integer`."
+          },
+          "maximum": {
+            "type": "integer",
+            "description": "For `integer`."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For the list kinds — the values the parameter accepts."
           }
         }
       },

@@ -252,6 +252,9 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // under. Correcting either means a new draft, which is why the console can also
         // correct a draft and read the version history it is replacing.
         dynamic myota "ProgrammePublish" "An administrator drafts, corrects and publishes a programme's rules." {
+            administrator -> adminWeb "Composes the rules from the catalogue"
+            adminWeb -> gateway "GET /v1/admin/programme-rules"
+            gateway -> core "Serves the rule catalogue: ids, parameters, bounds, exclusions"
             administrator -> adminWeb "Corrects a draft's rules"
             adminWeb -> gateway "PATCH /v1/admin/programmes/{id}/policy-drafts/{draftId}"
             gateway -> core "Checks programmes.manage and freshness"

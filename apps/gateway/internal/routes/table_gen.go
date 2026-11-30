@@ -18,6 +18,7 @@ var Table = []Route{
 	{Prefix: "/v1/admin/email-suppressions/", Upstream: "core", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/identity/", Upstream: "core", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/notifications/", Upstream: "core", Audience: AudienceAdmin},
+	{Prefix: "/v1/admin/programme-rules/", Upstream: "core", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/programmes/", Upstream: "core", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/proposals/", Upstream: "geodata", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/qso-corrections/", Upstream: "activity", Audience: AudienceAdmin},

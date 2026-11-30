@@ -43,6 +43,27 @@ const CATALOGUE = [
   { code: 'castle', label: 'Castle', status: 'retired', defaultGeometryPolicy: { allowed: ['Point'] }, programmes: 1 },
 ]
 
+const RULE_CATALOGUE = [
+  {
+    id: 'activation.minimum_qsos',
+    group: 'activation',
+    label: 'Minimum contacts',
+    description: 'An activation needs this many contacts.',
+    provenance: 'POTA',
+    excludes: [],
+    params: [{ name: 'count', label: 'Contacts', kind: 'integer', default: 10, minimum: 1, maximum: 1000 }],
+  },
+  {
+    id: 'qso.duplicate_window_days',
+    group: 'qso',
+    label: 'Repeat contacts',
+    description: 'The same callsign counts once per window.',
+    provenance: 'POTA',
+    excludes: [],
+    params: [{ name: 'days', label: 'Days', kind: 'integer', default: 1, minimum: 1, maximum: 30 }],
+  },
+]
+
 /** What the server does: a programme serves the catalogue's label, not its own. */
 function withCatalogueLabels(entityTypes) {
   return entityTypes.map((entry) => ({
@@ -60,6 +81,13 @@ beforeEach(() => {
     if (path.startsWith('/v1/programmes?')) return { items: [programme], nextCursor: null }
     if (path.startsWith('/v1/admin/categories?')) return { items: CATALOGUE, nextCursor: null }
     if (path === '/v1/programmes/sota/content') return { items: [] }
+    if (path === '/v1/admin/programme-rules') return { version: 1, items: RULE_CATALOGUE }
+    if (
+      path === `/v1/admin/programmes/${programme.id}/policy-drafts` &&
+      options.method === 'POST'
+    ) {
+      return { id: 'draft-1', version: 1, status: 'draft', rules: options.body.rules, publishedAt: null }
+    }
     if (path.startsWith(`/v1/admin/programmes/${programme.id}/policy-drafts`)) return { items: [] }
     if (path === `/v1/admin/programmes/${programme.id}/entity-types` && options.method === 'PUT') {
       programme = { ...programme, entityTypes: withCatalogueLabels(options.body.entityTypes) }
@@ -173,5 +201,88 @@ describe('Programmes', () => {
     const wrapper = await openTheProgramme()
     expect(wrapper.find('#default-category').exists()).toBe(false)
     expect(wrapper.text()).toContain('The default category is fixed once a programme is live')
+  })
+
+  it('composes a policy draft from the rule catalogue instead of typing JSON', async () => {
+    const wrapper = await openTheProgramme()
+    await wrapper.findAll('button').find((button) => button.text() === 'Rule versions').trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'New draft').trigger('click')
+
+    const composer = wrapper.find('fieldset')
+    const select = composer.find('select')
+    await select.setValue('activation.minimum_qsos')
+    await composer.findAll('button').find((button) => button.text() === 'Add').trigger('click')
+
+    // No JSON anywhere: the old textarea is gone.
+    expect(wrapper.find('#draft-rules').exists()).toBe(false)
+
+    // jsdom does not submit a form from a button click; submit the form the composer is in,
+    // which is what the browser does through the same `@submit.prevent` handler.
+    await wrapper.findAll('form').find((form) => form.find('fieldset').exists()).trigger('submit')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, options]) => options?.method === 'POST')
+    expect(post[0]).toBe(`/v1/admin/programmes/${programme.id}/policy-drafts`)
+    expect(post[1].body).toEqual({
+      rules: { items: [{ rule: 'activation.minimum_qsos', params: { count: 10 } }] },
+    })
+  })
+
+  it('refuses to save a draft with no rules before asking the server', async () => {
+    const wrapper = await openTheProgramme()
+    await wrapper.findAll('button').find((button) => button.text() === 'Rule versions').trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'New draft').trigger('click')
+    await wrapper.findAll('form').find((form) => form.find('fieldset').exists()).trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Add at least one rule.')
+    expect(api.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
+  it('renders a composed draft readably, and correcting it patches the same draft', async () => {
+    const draft = {
+      id: 'draft-1',
+      version: 1,
+      status: 'draft',
+      publishedAt: null,
+      rules: { items: [{ rule: 'activation.minimum_qsos', params: { count: 10 } }] },
+    }
+    api.mockImplementation(async (path, options = {}) => {
+      if (path.startsWith('/v1/programmes?')) return { items: [programme], nextCursor: null }
+      if (path === '/v1/admin/programme-rules') return { version: 1, items: RULE_CATALOGUE }
+      if (path === '/v1/programmes/sota/content') return { items: [] }
+      if (path.startsWith(`/v1/admin/programmes/${programme.id}/policy-drafts/`)) {
+        return options.method === 'PATCH' ? { ...draft, rules: options.body.rules } : draft
+      }
+      if (path.startsWith(`/v1/admin/programmes/${programme.id}/policy-drafts`)) {
+        return { items: [draft] }
+      }
+      throw new Error(`unexpected request: ${path}`)
+    })
+
+    const wrapper = await openTheProgramme()
+    await wrapper.findAll('button').find((button) => button.text() === 'Rule versions').trigger('click')
+
+    // Readable, not raw JSON: the whole point of the catalogue.
+    expect(wrapper.text()).toContain('Minimum contacts: 10')
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Edit rules').trigger('click')
+    const composer = wrapper.find('fieldset')
+    const select = composer.find('select')
+    await select.setValue('qso.duplicate_window_days')
+    await composer.findAll('button').find((button) => button.text() === 'Add').trigger('click')
+    await wrapper.findAll('form').find((form) => form.find('fieldset').exists()).trigger('submit')
+    await flushPromises()
+
+    const patch = api.mock.calls.find(([, options]) => options?.method === 'PATCH')
+    expect(patch[0]).toBe(`/v1/admin/programmes/${programme.id}/policy-drafts/draft-1`)
+    expect(patch[1].body).toEqual({
+      rules: {
+        items: [
+          { rule: 'activation.minimum_qsos', params: { count: 10 } },
+          { rule: 'qso.duplicate_window_days', params: { days: 1 } },
+        ],
+      },
+    })
   })
 })

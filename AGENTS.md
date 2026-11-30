@@ -1169,6 +1169,39 @@ The state names are the DDL's (`uploaded`, `running`, `review`, `published`, `fa
 `stage = publish` and `published`. A document naming a state the constraint rejects is a
 document that lies — see [docs/architecture/geodata-imports.md](docs/architecture/geodata-imports.md).
 
+## 20. Programme rules are composed from a catalogue
+
+A policy is not a document a person types; it is a set of named rules with typed
+parameters, chosen in the console from `GET /v1/admin/programme-rules`.
+
+- **The catalogue is code**, in `apps/core/src/programme_rules.rs`. A rule has an id
+  (`group.name`), a one-sentence description, the programme whose published rule inspired
+  it, parameters with kinds, defaults and ranges, and the rules it cannot be combined with.
+  Adding a rule is a change to that file with a test, in one commit — the same reasoning as
+  the role catalogue. A rule that exists as data but not as behaviour is a name.
+- **A policy is `{ "items": [ { "rule": …, "params": … } ] }`**, ordered, at least one
+  rule, each id once. Everything else is refused with the offending id named: an unknown
+  rule, a duplicate, an unknown parameter, a value outside its range, a value outside the
+  platform's band or mode list, an excluded pair, a free-form object.
+- **The excluded pairs are contradictions, not preferences.** `activation.utc_day_window`
+  with `activation.max_duration_hours` says both "bounded by the day" and "bounded by a
+  duration"; `activation.one_entity_at_a_time` with `activation.multi_entity_allowed` says
+  both "one place" and "several". The server refuses the pair; the composer never offers
+  the second half.
+- **Validation runs where a policy is written and where it is frozen** — draft creation,
+  correction, submission and publication. A draft row can predate a change to the catalogue,
+  so submitting and publishing re-check: publishing is the last moment before the rules
+  become immutable history.
+- **Published versions are never migrated.** A version published before the catalogue keeps
+  its original shape, because an award cites it. The console shows such a version as raw
+  JSON and says why; a renderer that quietly reformats it would be rewriting history.
+- **The console carries no rule vocabulary of its own.** Labels, descriptions, bounds, band
+  and mode lists and defaults come from the endpoint. §18's "never typed" applies to rule
+  ids exactly as it applies to category codes; a parameter *value* (a number, a ticked band)
+  is a value, and typing it is correct.
+
+Decision record: [ADR-0014](docs/decisions/0014-programme-rules-are-a-catalogue.md).
+
 ## Findings from rebuilding this design
 
 These are the concrete problems found in the previous implementation and the

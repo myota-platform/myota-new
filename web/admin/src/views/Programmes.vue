@@ -17,6 +17,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ApiError, api } from '../api.js'
 import CategoryPicker from '../components/CategoryPicker.vue'
 import ReauthDialog from '../components/ReauthDialog.vue'
+import RuleComposer from '../components/RuleComposer.vue'
+import { cloneJson, composeItems, composedItems, describeRule } from '../programmeRules.js'
 import { useCategories } from '../useCategories.js'
 import { useReauth } from '../useReauth.js'
 
@@ -52,7 +54,10 @@ const categories = reactive({ busy: false, error: null })
 const contentForm = reactive({ open: false, busy: false, error: null, kind: 'rules', locale: 'en', bodyMarkdown: '' })
 
 /** The new-draft form, with the rules as JSON. */
-const draftForm = reactive({ open: false, busy: false, error: null, rules: '{\n  "duplicateWindowDays": 1\n}' })
+const draftForm = reactive({ open: false, busy: false, error: null, draftId: null, items: [] })
+
+/** The rule catalogue. A draft cannot be composed without it, so a failure is surfaced. */
+const rules = reactive({ items: [], loading: true, error: null })
 
 /** A rejection's reason, which is recorded. */
 const rejection = reactive({ draftId: null, reason: '', busy: false, error: null })
@@ -292,28 +297,59 @@ async function publishContent(item) {
   if (done) await reloadSelected()
 }
 
-async function createDraft() {
+/**
+ * Saves the composer: a new draft, or the correction of one still in `draft`.
+ *
+ * One function for both because the payload is the same and the difference is one word in
+ * the path. The server refuses a correction once the draft is submitted — an approval has
+ * to refer to the rules that were approved — so the button is only drawn for a draft.
+ */
+async function saveDraft() {
   draftForm.error = null
-  let rules
-  try {
-    rules = JSON.parse(draftForm.rules)
-  } catch {
-    draftForm.error = 'The rules must be valid JSON — an object, e.g. {"duplicateWindowDays": 1}.'
+  if (!draftForm.items.length) {
+    draftForm.error = 'Add at least one rule.'
     return
   }
   draftForm.busy = true
   try {
-    await api(`/v1/admin/programmes/${detail.programme.id}/policy-drafts`, {
-      method: 'POST',
-      body: { rules },
+    const path = draftForm.draftId
+      ? `/v1/admin/programmes/${detail.programme.id}/policy-drafts/${draftForm.draftId}`
+      : `/v1/admin/programmes/${detail.programme.id}/policy-drafts`
+    await api(path, {
+      method: draftForm.draftId ? 'PATCH' : 'POST',
+      body: { rules: composeItems(draftForm.items) },
     })
-    draftForm.open = false
+    closeDraftForm()
     await reloadSelected()
   } catch (cause) {
-    draftForm.error = cause.message ?? 'The draft could not be created.'
+    draftForm.error = cause.message ?? 'The draft could not be saved.'
   } finally {
     draftForm.busy = false
   }
+}
+
+function closeDraftForm() {
+  draftForm.open = false
+  draftForm.draftId = null
+  draftForm.items = []
+  draftForm.error = null
+}
+
+/** Opens the composer on an existing draft. */
+function editDraft(draft) {
+  const items = composedItems(draft.rules)
+  draftForm.draftId = draft.id
+  draftForm.items = items ? cloneJson(items) : []
+  draftForm.error = items
+    ? null
+    : 'This draft was written before rules were composed, so its free-form JSON cannot be edited here. Compose the rules, and saving replaces it.'
+  draftForm.open = true
+}
+
+/** A draft's rules as readable lines, or `null` when it predates the catalogue. */
+function draftRules(draft) {
+  const items = composedItems(draft.rules)
+  return items ? items.map((item) => describeRule(item, rules.items)) : null
 }
 
 async function transition(draft, action, body) {
@@ -355,8 +391,21 @@ function when(value) {
   return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
+async function loadRules() {
+  rules.loading = true
+  rules.error = null
+  try {
+    const body = await api('/v1/admin/programme-rules')
+    rules.items = body.items
+  } catch (cause) {
+    rules.error = cause.message ?? 'The rule catalogue could not be loaded.'
+  } finally {
+    rules.loading = false
+  }
+}
+
 onMounted(async () => {
-  await Promise.all([load(), catalogue.load()])
+  await Promise.all([load(), catalogue.load(), loadRules()])
 })
 </script>
 
@@ -610,21 +659,35 @@ onMounted(async () => {
                         </button>
                       </div>
 
+                      <p v-if="rules.error" class="alert" role="alert" style="margin: 0">
+                        {{ rules.error }} A policy cannot be composed until the catalogue loads.
+                      </p>
+
                       <form
                         v-if="draftForm.open"
-                        style="display: grid; gap: 8px"
-                        @submit.prevent="createDraft"
+                        style="display: grid; gap: 10px"
+                        @submit.prevent="saveDraft"
                       >
-                        <label for="draft-rules" style="font-size: 13px; font-weight: 620">
-                          Rules (JSON object)
-                        </label>
-                        <textarea id="draft-rules" v-model="draftForm.rules" class="inp" rows="6"></textarea>
+                        <RuleComposer
+                          v-model="draftForm.items"
+                          :catalogue="rules.items"
+                          :disabled="draftForm.busy"
+                        />
                         <p v-if="draftForm.error" class="alert" role="alert" style="margin: 0">
                           {{ draftForm.error }}
                         </p>
-                        <button class="go" type="submit" :disabled="draftForm.busy">
-                          {{ draftForm.busy ? 'Saving…' : 'Save the draft' }}
-                        </button>
+                        <div style="display: flex; gap: 8px; align-items: center">
+                          <button class="go" type="submit" :disabled="draftForm.busy || rules.loading">
+                            {{ draftForm.busy ? 'Saving…' : draftForm.draftId ? 'Save the correction' : 'Save the draft' }}
+                          </button>
+                          <button class="btn btn-ghost" type="button" @click="closeDraftForm">
+                            Cancel
+                          </button>
+                          <span class="tiny">
+                            A rule is added from the catalogue; the server refuses anything
+                            outside it.
+                          </span>
+                        </div>
                       </form>
 
                       <p v-if="!detail.drafts.length" class="tiny" style="margin: 0">
@@ -643,12 +706,31 @@ onMounted(async () => {
                             </span>
                           </div>
 
-                          <pre class="code" style="margin: 8px 0 0; max-height: 160px; overflow: auto">{{ JSON.stringify(draft.rules, null, 2) }}</pre>
+                          <ul v-if="draftRules(draft)" style="margin: 8px 0 0; padding-left: 18px">
+                            <li v-for="line in draftRules(draft)" :key="line" style="font-size: 13.5px">
+                              {{ line }}
+                            </li>
+                          </ul>
+                          <template v-else>
+                            <p class="tiny" style="margin: 8px 0 0">
+                              This version predates the rule catalogue, so its rules are shown
+                              as they were published. It is immutable history.
+                            </p>
+                            <pre class="code" style="margin: 6px 0 0; max-height: 160px; overflow: auto">{{ JSON.stringify(draft.rules, null, 2) }}</pre>
+                          </template>
 
                           <div
                             v-if="!draft.publishedAt"
                             style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px"
                           >
+                            <button
+                              v-if="draft.status === 'draft'"
+                              class="go go-quiet"
+                              type="button"
+                              @click="editDraft(draft)"
+                            >
+                              Edit rules
+                            </button>
                             <button
                               v-if="draft.status === 'draft'"
                               class="go go-quiet"

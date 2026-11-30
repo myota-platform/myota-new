@@ -99,8 +99,9 @@ behaviour together; see [ADR-0002](../decisions/0002-language-per-service.md).
 
 ## A programme's rules
 
-A programme's rules are drafted, corrected, reviewed and published — and only the
-draft is editable. The constraint is the point: a reviewer approves specific rules,
+A programme's rules are **composed** from a catalogue — named rules with typed
+parameters, chosen in the console — then drafted, corrected, reviewed and published. Only
+the draft is editable. The constraint is the point: a reviewer approves specific rules,
 and an award is evaluated under a specific published version, so editing either
 afterwards would make the approval or the award refer to something that was never
 approved or evaluated. A mistake is fixed by superseding, never by rewriting.
@@ -116,6 +117,9 @@ sequenceDiagram
     participant Geo as geodata
     participant Act as activity
 
+    Admin->>Console: Composes the rules from the catalogue
+    Console->>API: GET /v1/admin/programme-rules
+    API-->>Console: the catalogue — ids, parameters, bounds, exclusions
     Admin->>Console: Corrects a draft's rules
     Console->>API: PATCH /v1/admin/programmes/{id}/policy-drafts/{draftId}
     API->>Core: programmes.manage + fresh session

@@ -71,6 +71,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0011](0011-chart-published-to-ghcr.md) | The chart is a published OCI artifact, pinned by version | accepted |
 | [0012](0012-core-holds-the-keys.md) | `core` holds the token signing key and encrypts TOTP seeds | accepted |
 | [0013](0013-service-to-service-authorisation.md) | Service-to-service authorisation is one decision endpoint | accepted |
+| [0014](0014-programme-rules-are-a-catalogue.md) | Programme rules are composed from a catalogue, not free-form JSON | accepted |
 
 ## Open items
 
@@ -96,6 +97,7 @@ the rule should link back. The mapping:
 | 0011 | §8 Deployment · the chart is published, not vendored |
 | 0012 | §8 Deployment · token signing and MFA seeds |
 | 0013 | §2 Microservices · authorisation is asked of `core` |
+| 0014 | §20 Programme rules are composed from a catalogue |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

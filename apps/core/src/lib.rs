@@ -26,6 +26,7 @@ pub mod http;
 pub mod outbox;
 pub mod password;
 pub mod problem;
+pub mod programme_rules;
 pub mod secretbox;
 pub mod session;
 pub mod token;
