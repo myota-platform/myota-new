@@ -1,0 +1,145 @@
+/* The participant app's stylesheet.
+ *
+ * The design system is `docs/ui/styles/04-organic/style.css` — the same file the mockups in
+ * `docs/ui/styles/04-organic/` are drawn with, imported rather than copied. A copy would
+ * drift the first time a token changed, and the mockups are supposed to be what the app
+ * looks like.
+ *
+ * That file imports `libs/ui-tokens/tokens.css`, so the palette has exactly one definition
+ * in the repository and `tools/check_design_system.py` can prove it.
+ *
+ * What is added below is only what an application needs and a static mockup does not: a
+ * skip link, focus visibility, and the few states a screen has while a request is in
+ * flight.
+ */
+/* The palette, named explicitly as well as through the organic stylesheet, so the
+   dependency is visible in this file rather than only two imports deep. Both resolve to the
+   same repository file; `tools/check_design_system.py` is what keeps it that way. */
+@import '../../../libs/ui-tokens/tokens.css';
+@import '../../../docs/ui/styles/04-organic/style.css';
+
+/* ---- accessibility scaffolding ------------------------------------------------ */
+
+.skip {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  background: var(--ink);
+  color: var(--sand);
+  padding: 12px 20px;
+  border-radius: 0 0 var(--r-ctl) 0;
+  font-weight: 600;
+  z-index: 100;
+}
+.skip:focus {
+  left: 0;
+}
+
+/* A visible focus ring on everything that can receive focus. The design system removes the
+   browser default in two places; this puts one back, on the accent, with an offset that
+   survives the rounded corners. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--sage-ink);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+/* Screen-reader-only text, for headings that exist for structure rather than for sight. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- application states -------------------------------------------------------- */
+
+/* The auth card centres itself in the viewport, while a mockup is a page you scroll. */
+.auth-wrap {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+}
+
+/* A screen that is waiting for the session to be read. Deliberately not a spinner: the
+   wait is one request, and a spinner that flashes for 80 ms is worse than nothing. */
+.quiet {
+  color: var(--ink-3);
+  font-size: 14px;
+  padding: 60px 0;
+  text-align: center;
+}
+
+/* A call to action that spans the card, as on the reset screen. */
+.wide {
+  width: 100%;
+  padding: 13px;
+}
+
+/* A list of things (sessions, callsigns) inside a card. */
+.rows {
+  display: grid;
+  gap: 2px;
+}
+.row-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.row-item:first-child {
+  border-top: 0;
+}
+.row-item .grow {
+  flex: 1;
+  min-width: 0;
+}
+.row-item .muted {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.row-item .end {
+  margin-left: auto;
+}
+
+/* Errors are the design system's notice, with the destructive tint. */
+.problem {
+  background: #f2dcd8;
+  color: #8f3b28;
+  border-radius: var(--r-ctl);
+  padding: 12px 14px;
+  font-size: 14px;
+  margin: 0 0 16px;
+}
+@media (prefers-color-scheme: dark) {
+  .problem {
+    background: #3a1f1b;
+    color: #f0a08a;
+  }
+}
+
+/* A link styled as a button is still a link: it needs a box the padding applies to. */
+a.go,
+a.btn-soft {
+  display: inline-block;
+  text-decoration: none;
+}
+
+/* A button that is doing something cannot be pressed twice. `disabled` is a state the
+   design system does not style, so it is styled here rather than left looking available. */
+button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}

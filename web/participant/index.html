@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- `noindex` is deliberate: this is a working application behind a session, not a
+         page a search engine has any reason to index, and a crawled link to /reset or
+         /verify would spend nothing but would still be noise in a report. -->
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <title>MyOTA</title>
+  </head>
+  <body>
+    <!-- The app mounts here. The skip link is inside the application rather than in this
+         file, because the header it skips is rendered by the application. -->
+    <div id="app"></div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
