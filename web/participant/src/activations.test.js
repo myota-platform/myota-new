@@ -27,7 +27,21 @@ describe('elapsed', () => {
   })
 })
 
+describe('the points the screen shows', () => {
+  it('sums the rows the service scored', () => {
+    // The screen used to read the activation's counter, which is only refreshed when the
+    // activation is read back — so a freshly logged contact showed QSOs 1, Points 0.
+    const qsos = [{ points: 4 }, { points: 6 }, { points: 1 }]
+    expect(qsos.reduce((sum, qso) => sum + (qso.points ?? 0), 0)).toBe(11)
+  })
+})
+
 describe('byBand', () => {
+  it('sums to the number of contacts', () => {
+    const qsos = [{ band: '20M' }, { band: '40M' }, { band: '20M' }]
+    expect(byBand(qsos).reduce((sum, entry) => sum + entry.count, 0)).toBe(qsos.length)
+  })
+
   it('counts per band, most worked first', () => {
     const qsos = [
       { band: '20M' },

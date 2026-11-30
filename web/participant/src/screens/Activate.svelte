@@ -54,6 +54,11 @@
   const timer = $derived(activation ? elapsed(activation.startedAt, now) : '00:00:00')
   const bands = $derived(byBand(qsos))
   const unique = $derived(uniqueCallsigns(qsos))
+  // Summed from the rows, not read from the activation: every row carries the points the
+  // service scored, so the total is exact and does not need a second request after each
+  // contact. `activation.points` is the service's own figure and is right whenever it is read
+  // back — it was the screen showing a stale one that was wrong.
+  const points = $derived(qsos.reduce((sum, qso) => sum + (qso.points ?? 0), 0))
   const verifiedCallsigns = $derived((callsigns ?? []).filter((entry) => entry.status === 'VERIFIED'))
 
   // One tick a second, only while an activation is open. The elapsed figure itself is computed
@@ -234,7 +239,7 @@
     </div>
     <div class="card kpi">
       <div class="k">Points</div>
-      <div class="v">{activation.points}</div>
+      <div class="v">{points}</div>
     </div>
   </section>
 
