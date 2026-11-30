@@ -16,5 +16,8 @@
     "svelte": "^5.59.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "leaflet": "^1.9.4"
   }
 }

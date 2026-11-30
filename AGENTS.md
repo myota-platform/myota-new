@@ -308,6 +308,13 @@ palette or overrides a token.
   if a needed value is missing from the scale, add a token.
 - **A key is never typed.** A category code, a programme id, a role code is chosen from
   a list; see §18.
+- **The basemap is Leaflet over the tiles named in `libs/ui-map/tiles.json`.** No CDN
+  script, no second tile host, no `VITE_TILE_URL`: the Content-Security-Policy names the
+  tile host literally and `tools/check_csp.py` compares the two, so an override that
+  changed one and not the other would ship a map that draws nothing and reports no
+  error ([ADR-0019](docs/decisions/0019-the-basemap-is-leaflet-over-tiles.md)). Map
+  markers are real `<button>`s — Leaflet's own are not focusable — and a mapping library
+  is code-split so a sign-in screen never downloads it.
 - **The visual grammar, stated so it can be checked:**
   - **no container borders** — cards, panels and controls separate by surface and
     radius, and sit apart by shadow. A 1 px `var(--line)` hairline is allowed

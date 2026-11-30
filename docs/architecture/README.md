@@ -36,9 +36,12 @@ flowchart LR
 
     log[("event log<br/>ops.outbox_event<br/>each service pulls")]
     keys[("core signing keys<br/>JWKS → gateway")]
+    tiles[("tile server<br/>raster basemap<br/>host in libs/ui-map")]
 
     admin -->|HTTPS| gateway
     participant -->|HTTPS| gateway
+    admin -.->|"tiles (img-src)"| tiles
+    participant -.->|"tiles (img-src)"| tiles
     gateway --> core
     gateway --> geodata
     gateway --> activity
@@ -57,7 +60,10 @@ flowchart LR
 ```
 
 Dashed arrows are the only asynchronous path: facts produced into a service's own
-`ops.outbox_event` and pulled by consumers. There is no broker.
+`ops.outbox_event` and pulled by consumers. There is no broker. The two dashed arrows to the
+tile server are the one other exception — a browser loading a basemap image, not a service
+call, and the only foreign origin either front end may reach besides the console's storage
+host (ADR-0019).
 
 The block above is a Mermaid projection. The **authoritative** description is the
 C4 model in [structurizr/workspace.dsl](structurizr/workspace.dsl), which also
@@ -395,7 +401,7 @@ GET    /v1/awards/mine/{issuanceId}     a presigned URL, valid ten minutes
   document every query pays for. The download is a presigned URL with a ten-minute life, and the
   key carries a random component, so nothing about an award or an account reveals it.
 
-## The public catalogue: reads, and tiles without a tile server
+## The public catalogue: reads, and tiles that are data, not a basemap
 
 Participants and anonymous visitors read the published catalogue through `geodata`:
 
@@ -414,10 +420,13 @@ Three properties are load-bearing.
 - **The list is not the detail.** A list row carries the centroid and no geometry: a map
   viewport of 200 places should not be 200 polygons. The polygon is one request away, and
   the shapes a map actually draws come from tiles.
-- **Tiles are `ST_AsMVT`.** No tile server, no pre-rendered cache to invalidate: PostGIS
-  builds the MVT from the published catalogue with a `GiST`-backed `&&` on the geometry and
-  `ST_AsMVTGeom` to clip. The features are ordered by `id` before aggregation, so the same
-  `z/x/y` produces the same bytes — which is what makes a strong `ETag` and a `304` possible.
+- **Tiles are `ST_AsMVT`.** No tile server of ours, no pre-rendered cache to invalidate:
+  PostGIS builds the MVT from the published catalogue with a `GiST`-backed `&&` on the
+  geometry and `ST_AsMVTGeom` to clip. The features are ordered by `id` before aggregation, so
+  the same `z/x/y` produces the same bytes — which is what makes a strong `ETag` and a `304`
+  possible. These are *data*, drawn on top of a basemap that is somebody else's: both front
+  ends use Leaflet over raster tiles from the host named in `libs/ui-map/tiles.json`
+  (ADR-0019).
 
 Two lookups reach `core` synchronously, both cached for five minutes and both public reads of
 data an administrator set: the category vocabulary (`GET /v1/categories`) and the programme

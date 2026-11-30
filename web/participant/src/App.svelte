@@ -26,7 +26,6 @@
   import EmailChange from './screens/EmailChange.svelte'
   import Home from './screens/Home.svelte'
   import Login from './screens/Login.svelte'
-  import Map from './screens/Map.svelte'
   import NotFound from './screens/NotFound.svelte'
   import Place from './screens/Place.svelte'
   import Recover from './screens/Recover.svelte'
@@ -34,10 +33,21 @@
   import Reset from './screens/Reset.svelte'
   import Verify from './screens/Verify.svelte'
 
+  /**
+   * Screens loaded on demand, keyed by route name.
+   *
+   * The map is the only one, and the reason is Leaflet: it is ~45 KB gzipped, which is about
+   * half of this app's JavaScript, and every sign-in on a phone in a field would pay for it to
+   * reach a screen nobody has opened yet. Everything else stays in the entry chunk, because a
+   * flash of "loading" on the front door is a worse trade than 2 KB.
+   */
+  const LAZY = {
+    map: () => import('./screens/Map.svelte'),
+  }
+
   /** The screen for each route name. One place to see the mapping. */
   const SCREENS = {
     home: Home,
-    map: Map,
     activate: Activate,
     awards: Awards,
     account: Account,
@@ -66,6 +76,8 @@
 
   let where = $state(current())
   let trouble = $state(null)
+  /** The map's component, once its chunk has arrived. */
+  let mapScreen = $state(null)
 
   const route = $derived(match(where.path, where.search))
   const decision = $derived(decide(route, session))
@@ -100,6 +112,19 @@
     if (decision.action === 'redirect') navigate(decision.to, { replace: true })
   })
 
+  // The map's chunk is fetched when the route first asks for it, and the module registry
+  // makes every later visit free.
+  $effect(() => {
+    if (route.name !== 'map' || mapScreen) return
+    let live = true
+    LAZY.map().then((module) => {
+      if (live) mapScreen = module.default
+    })
+    return () => {
+      live = false
+    }
+  })
+
   // The document title follows the screen: a tab that always says "MyOTA" is a tab you
   // cannot find among ten.
   $effect(() => {
@@ -123,7 +148,16 @@
   {#if CHROMED.has(route.name)}
     <Header {route} />
     <main id="main" class="page">
-      <Screen {route} />
+      {#if route.name === 'map'}
+        {#if mapScreen}
+          {@const Loaded = mapScreen}
+          <Loaded {route} />
+        {:else}
+          <p class="quiet" role="status">Loading the map…</p>
+        {/if}
+      {:else}
+        <Screen {route} />
+      {/if}
     </main>
   {:else}
     <main id="main">

@@ -36,11 +36,13 @@ The two "arrives with" screens (Activate, Awards) use one component
 (`src/lib/ComingUp.svelte`) that names the chunk and the issue. When the chunk lands, that
 component and its callers are deleted in the same change.
 
-The map is deliberately not a tile renderer: `src/geo.js` is an equirectangular projection
-with latitude compressed by the cosine of the mid-latitude, and `GET /v1/entities?bbox=…` is
-the data. Pins outside the viewport are not drawn rather than clamped to the edge, because a
-pin on the edge claims something false. A place whose record is under review is drawn in
-ochre and never hidden.
+The map (P7) is Leaflet over raster tiles, with the tile URL, attribution and zoom ceiling in
+`libs/ui-map/tiles.json` — one file, read by the app and by `tools/check_csp.py`, so the
+policy and the map cannot drift apart. The library is code-split: `/` and the auth screens
+never download it. `GET /v1/entities?bbox=…` is the data, asked for
+`map.getBounds().toBBoxString()`, which is already in the contract's `minLon,minLat,maxLon,maxLat`
+order. Each marker is a real `<button>`, because Leaflet's own marker is not focusable and Tab
+must reach the pins. A place whose record is under review is drawn in ochre and never hidden.
 
 ## The three rules the client follows
 

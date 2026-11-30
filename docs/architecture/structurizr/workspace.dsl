@@ -69,12 +69,15 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
         objectStorage = softwareSystem "Silo object storage" "S3-compatible store (PGSTY Silo) in namespace silo, shared with other tenants. Three buckets per environment: imports (expires 30 days), content, records. Uploads use presigned URLs signed for the public host, so file bytes never traverse an API replica." "External"
         smtp = softwareSystem "SMTP Relay" "SMTP relay for outbound email. Consumed by core-worker only, from the notification ledger. An environment without a relay runs the maildrop transport instead, which writes .eml files and is refused in production." "External"
+        tiles = softwareSystem "Tile server" "Raster map tiles for both front ends. Named in libs/ui-map/tiles.json; the Content-Security-Policy of each app allows exactly that host in img-src and nothing else. OpenStreetMap tile usage policy by default: attribution visible, zoom capped at 19." "External"
 
         // ------------------------------------------------------------------
         // Relationships — people to front ends
         // ------------------------------------------------------------------
 
         participant -> participantWeb "Browses places, activates, and tracks awards" "HTTPS"
+        participantWeb -> tiles "Draws the basemap under the catalogue" "HTTPS, raster tiles"
+        adminWeb -> tiles "Draws the basemap under the review map" "HTTPS, raster tiles"
         administrator -> adminWeb "Curates the catalogue and administers programmes" "HTTPS"
         // A presigned URL is a capability the browser exercises itself: the bytes go from
         // the client to storage, and the API's cost per upload is a few hundred bytes of

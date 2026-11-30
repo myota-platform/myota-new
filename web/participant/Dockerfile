@@ -23,6 +23,9 @@ COPY web/participant/ ./
 # both of these by relative path — `../../../docs/...` from `/app/src` lands on `/docs/...` —
 # so the build needs them where those paths point.
 COPY libs/ui-tokens/tokens.css /libs/ui-tokens/tokens.css
+# The tile configuration is a repository file the app imports — `src/mapTiles.js` reads
+# `../../../libs/ui-map/tiles.json`, so the build needs it where that path points.
+COPY libs/ui-map/tiles.json /libs/ui-map/tiles.json
 COPY docs/ui/styles/04-organic/style.css /docs/ui/styles/04-organic/style.css
 RUN npm run build
 

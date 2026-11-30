@@ -76,6 +76,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0016](0016-geodata-reads-the-public-catalogue.md) | `geodata` reads `core`'s public catalogue over HTTP, cached five minutes | accepted |
 | [0017](0017-attribution-is-a-callsign-fact.md) | An activation is attributed through a callsign fact, not a scope decision | accepted |
 | [0018](0018-awards-are-computed-from-the-log.md) | An award is computed from the log; a certificate is a record in object storage | accepted |
+| [0019](0019-the-basemap-is-leaflet-over-tiles.md) | The basemap is Leaflet over a configured tile server | accepted |
 
 ## Open items
 
@@ -106,6 +107,7 @@ the rule should link back. The mapping:
 | 0016 | §2 Microservices · the public catalogue is read, not projected |
 | 0017 | §2 Microservices · attribution is checked, not assumed |
 | 0018 | §2 Microservices · an award is computed, not approved |
+| 0019 | §7 The UI style is 04‑Organic · the basemap is a dependency, configured once |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

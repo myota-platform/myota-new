@@ -1,62 +1,33 @@
 <script>
   // The map (mockup `participant-02`).
   //
-  // It draws the published catalogue on a viewport: a graticule of degrees, one pin per place
-  // at its centroid, and a sheet for the pin you select. There is no tile server and no
-  // mapping library here — see `src/geo.js` for why — so what the screen claims is exactly
-  // what `GET /v1/entities?bbox=…` answered.
+  // Leaflet draws the published catalogue over OpenStreetMap raster tiles; the data is still
+  // `GET /v1/entities?bbox=`, asked for the viewport the map is showing. The screen keeps what
+  // P4 built on top of it — the detail sheet, the list of places in view, the keyboard path —
+  // and drops the hand-drawn graticule, which is now the basemap's job.
   //
   // ## Keyboard
   //
-  // The map is a focusable region. Arrow keys pan; `+` and `-` zoom; Tab moves through the
-  // pins; Enter or Space opens the sheet, which is a `<dialog>` and therefore traps focus and
-  // closes on Escape. A screen where the only way to select a place is a mouse is a screen
-  // half the people who plan a hill walk cannot use.
+  // The map container is focusable (Leaflet's keyboard handler), so arrow keys pan and `+`/`-`
+  // zoom. Each pin is a real `<button>`, so Tab walks them and Enter opens the sheet; the sheet
+  // is a `<dialog>`, so focus is trapped and Escape closes it and returns focus to the pin.
   import Link from '../lib/Link.svelte'
+  import MapCanvas from '../lib/MapCanvas.svelte'
   import PlaceList from '../lib/PlaceList.svelte'
   import { ApiError, NetworkError } from '../api.js'
   import { centroidOf, searchPlaces, typeLabel } from '../catalogue.js'
-  import {
-    bboxOf,
-    boundsOf,
-    centred,
-    formatCoordinate,
-    formatLatitude,
-    formatLongitude,
-    graticule,
-    linePosition,
-    panned,
-    project,
-    viewport,
-    zoomed,
-  } from '../geo.js'
+  import { formatCoordinate } from '../geo.js'
 
-  let view = $state(viewport())
   let places = $state([])
   let loading = $state(true)
   let problem = $state(null)
   let selected = $state(null)
   let selectedId = $state(null)
   let sheet = $state(null)
-  let map = $state(null)
-
-  const lines = $derived(graticule(view))
-  const pins = $derived(
-    places
-      .map((place) => ({ place, point: centroidOf(place) }))
-      .filter((entry) => entry.point)
-      .map((entry) => ({ ...entry, position: project(entry.point.lon, entry.point.lat, view) }))
-      .filter((entry) => entry.position),
-  )
+  let canvas = $state(null)
+  let closeButton = $state(null)
 
   let inflight = null
-
-  // One request per viewport change: a pan or a zoom is the only thing that changes the
-  // question, and the answer is the list the bounding box describes.
-  $effect(() => {
-    const box = bboxOf(view)
-    void load(box)
-  })
 
   async function load(bbox) {
     inflight?.abort()
@@ -80,57 +51,28 @@
     }
   }
 
-  let closeButton = $state(null)
-
   function open(place) {
     selected = place
     selectedId = place.id
     sheet?.showModal()
-    // Focus the first control rather than the dialog: a ring around the whole card says
-    // "the card has focus", which is not something a person can act on.
+    // Focus the first control rather than the dialog: a ring around the whole card says "the
+    // card has focus", which is not something a person can act on.
     closeButton?.focus()
   }
 
   function close() {
     sheet?.close()
-    const returning = selectedId
     selected = null
-    // Focus goes back to the pin that opened the sheet, which is where the person was. After
-    // `close` the dialog is no longer modal, so the pin can take focus back.
-    if (returning) map?.querySelector(`[data-place="${returning}"]`)?.focus()
   }
 
-  function onMapKeydown(event) {
-    // Only when the map itself has focus: an arrow key pressed on a pin must not pan, because
-    // the person is trying to move between pins.
-    if (event.target !== event.currentTarget) return
-
-    const moves = {
-      ArrowLeft: 'left',
-      ArrowRight: 'right',
-      ArrowUp: 'up',
-      ArrowDown: 'down',
-    }
-    if (moves[event.key]) {
-      event.preventDefault()
-      view = panned(view, moves[event.key])
-      return
-    }
-    if (event.key === '+' || event.key === '=') {
-      event.preventDefault()
-      view = zoomed(view, 'in')
-      return
-    }
-    if (event.key === '-' || event.key === '_') {
-      event.preventDefault()
-      view = zoomed(view, 'out')
-    }
+  /** Focus goes back to the pin that opened the sheet, which is where the person was. */
+  function returned() {
+    selectedId = null
   }
 
-  function fit() {
-    // The catalogue spans Spain and beyond; "fit" is the whole country, which is the only
-    // answer that does not depend on where the person happens to be.
-    view = viewport({ lon: -4, lat: 39.5, span: 12 })
+  function centreOn(point) {
+    canvas?.centreOn(point.lon, point.lat)
+    close()
   }
 </script>
 
@@ -148,79 +90,21 @@
   <p class="problem" role="alert">{problem}</p>
 {/if}
 
-<div
-  class="map"
-  bind:this={map}
-  role="application"
-  aria-label="Map of published places. Arrow keys pan, plus and minus zoom, Tab moves between places."
-  tabindex="0"
-  onkeydown={onMapKeydown}
->
-  <!-- The graticule. Decorative: the coordinates are repeated in each pin's label and in the
-       detail sheet, so a screen reader gets the facts without parsing a grid. -->
-  <svg class="art" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-    <rect x="0" y="0" width="100" height="100" fill="#eef0e6" />
-    {#each lines.lon as value (value)}
-      {@const left = linePosition('lon', value, view)}
-      {#if left !== null}
-        <line x1={left} y1="0" x2={left} y2="100" stroke="#dfe4d5" stroke-width="0.15" />
-      {/if}
-    {/each}
-    {#each lines.lat as value (value)}
-      {@const top = linePosition('lat', value, view)}
-      {#if top !== null}
-        <line x1="0" y1={top} x2="100" y2={top} stroke="#dfe4d5" stroke-width="0.15" />
-      {/if}
-    {/each}
-  </svg>
-
-  {#each pins as { place, point, position } (place.id)}
-    <button
-      class="map-pin pin-button {place.underReview ? 'warn' : ''}"
-      style="left:{position.left}%;top:{position.top}%"
-      type="button"
-      data-place={place.id}
-      aria-label="{place.name}, {typeLabel(place.entityTypeCode)}, {formatCoordinate(point)}{place.underReview
-        ? ', record under review'
-        : ''}"
-      onclick={() => open(place)}
-    ></button>
-  {/each}
-
-  <div class="map-controls">
-    <button type="button" aria-label="Zoom in" onclick={() => (view = zoomed(view, 'in'))}>+</button>
-    <button type="button" aria-label="Zoom out" onclick={() => (view = zoomed(view, 'out'))}>−</button>
-    <button type="button" aria-label="Show the whole catalogue" onclick={fit}>⤢</button>
-  </div>
-
-  <div class="map-legend" aria-hidden="true">
-    <div class="row"><span class="d" style="background:var(--sage)"></span>Eligible</div>
-    <div class="row"><span class="d" style="background:var(--ochre)"></span>Under review</div>
-  </div>
-
+<div class="map-frame">
+  <MapCanvas bind:this={canvas} {places} {selectedId} onselect={open} onbounds={load} />
+  <button class="map-fit btn-soft btn-line" type="button" onclick={() => canvas?.fitAll()}>
+    Show every place
+  </button>
   <p class="map-status tiny" role="status" aria-live="polite">
     {#if loading}
       Reading places in this viewport…
     {:else}
-      {pins.length} place{pins.length === 1 ? '' : 's'} in this viewport
+      {places.length} place{places.length === 1 ? '' : 's'} in this viewport
     {/if}
   </p>
 </div>
 
-<!-- Where this viewport is. A graticule with no numbers is a grid; with four, it is a place
-     on Earth — and one strip reads better than four labels competing with the legend. -->
-<p class="map-bounds tiny" aria-hidden="true">
-  {formatLatitude(boundsOf(view).minLat)} – {formatLatitude(boundsOf(view).maxLat)}
-  · {formatLongitude(boundsOf(view).maxLon)} – {formatLongitude(boundsOf(view).minLon)}
-  <span class="faint">· span {view.span < 1 ? view.span.toFixed(2) : view.span.toFixed(0)}°</span>
-</p>
-
-<dialog
-  bind:this={sheet}
-  class="sheet-dialog"
-  aria-labelledby="sheet-title"
-  onclose={() => (selectedId = null)}
->
+<dialog bind:this={sheet} class="sheet-dialog" aria-labelledby="sheet-title" onclose={returned}>
   {#if selected}
     {@const point = centroidOf(selected)}
     <div class="row" style="margin-bottom:8px">
@@ -255,14 +139,7 @@
         Close
       </button>
       {#if point}
-        <button
-          class="btn-soft btn-line"
-          type="button"
-          onclick={() => {
-            view = centred(view, point.lon, point.lat)
-            close()
-          }}
-        >
+        <button class="btn-soft btn-line" type="button" onclick={() => centreOn(point)}>
           Centre here
         </button>
       {/if}
@@ -276,24 +153,52 @@
   <div class="card-head">
     <h2>In this viewport</h2>
     <span class="spacer"></span>
-    <span class="pill-count">{pins.length}</span>
+    <span class="pill-count">{places.length}</span>
   </div>
   <div class="card-body">
-    {#if pins.length === 0 && !loading}
+    {#if places.length === 0 && !loading}
       <p class="tx" style="margin:0">
         No published place falls inside this viewport. Pan towards land, or
-        <button class="btn-soft btn-line" type="button" onclick={fit}>
+        <button class="btn-soft btn-line" type="button" onclick={() => canvas?.fitAll()}>
           show the whole catalogue
         </button>.
       </p>
     {:else}
-      <PlaceList items={pins.map((entry) => entry.place)} />
+      <PlaceList items={places} />
     {/if}
   </div>
 </section>
 
 <style>
-  /* The dialog is the design system's sheet, promoted to a real dialog so focus is trapped and
+  .map-frame {
+    position: relative;
+  }
+
+  /* The fit control sits under Leaflet's zoom stack, in the same visual language. */
+  .map-fit {
+    position: absolute;
+    right: 10px;
+    top: 84px;
+    z-index: 500;
+    font-size: 12.5px;
+    padding: 6px 12px;
+    background: rgba(255, 253, 249, 0.96);
+  }
+
+  .map-status {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    z-index: 500;
+    margin: 0;
+    background: rgba(255, 253, 249, 0.94);
+    border-radius: var(--r-ctl);
+    padding: 6px 11px;
+    box-shadow: var(--sh-1);
+    color: var(--ink-2);
+  }
+
+  /* The sheet is the design system's card promoted to a real dialog, so focus is trapped and
      Escape closes it without any key handling of our own. */
   .sheet-dialog {
     border: 0;
@@ -304,69 +209,10 @@
     box-shadow: var(--sh-3);
     max-width: min(460px, 92vw);
   }
-  /* The dialog element itself takes focus when it opens, and the browser draws its focus ring
-     around the whole card — noise, not a control. Focus is moved to the Close button below,
-     which shows its own ring. */
   .sheet-dialog:focus {
     outline: none;
   }
   .sheet-dialog::backdrop {
     background: rgba(52, 42, 32, 0.32);
-  }
-
-  /* A pin is a button, so it keeps the pin's shape and loses the browser's chrome. The
-     design system's pin is 13 px, which is a fine mark and a poor target: on a phone that is
-     smaller than a fingertip. The visual size grows a little and the hit area grows a lot,
-     through a transparent outline rather than by moving the pin. */
-  .pin-button {
-    padding: 0;
-    cursor: pointer;
-    width: 17px;
-    height: 17px;
-    border-width: 2.5px;
-  }
-  .pin-button::after {
-    content: '';
-    position: absolute;
-    inset: -14px;
-    border-radius: 50%;
-  }
-  .pin-button:focus-visible {
-    outline: 3px solid var(--sage-ink);
-    outline-offset: 3px;
-  }
-
-  /* The map is the point of this screen, so it gets the height: a 340 px box with nine pins
-     in it is a diagram, not a map. */
-  .map {
-    min-height: 520px;
-  }
-  @media (max-width: 760px) {
-    .map {
-      min-height: 420px;
-    }
-  }
-
-  .map-bounds {
-    margin: 8px 2px 0;
-    color: var(--ink-3);
-    font-variant-numeric: tabular-nums;
-  }
-  .faint {
-    color: var(--ink-3);
-    opacity: 0.75;
-  }
-
-  .map-status {
-    position: absolute;
-    right: 14px;
-    bottom: 14px;
-    z-index: 3;
-    margin: 0;
-    background: rgba(255, 253, 249, 0.94);
-    border-radius: var(--r-ctl);
-    padding: 6px 11px;
-    box-shadow: var(--sh-1);
-    color: var(--ink-2);
   }
 </style>
