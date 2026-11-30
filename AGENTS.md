@@ -74,7 +74,7 @@ most important rule in this repository.
 | --- | --- | --- |
 | `core` | `myota_core` | api · worker · relay |
 | `geodata` | `myota_geo` (PostGIS) | api · worker · relay |
-| `activity` | `myota_activity` | api · worker · relay |
+| `activity` | `myota_activity` | api · worker · (relay pending, X21) |
 
 - One deployable image per service, run in three modes that share one codebase,
   one migration set, and one domain library. Do not create a separate application

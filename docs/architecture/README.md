@@ -468,7 +468,7 @@ audiences behind a path — the same convention as `aprs.ea7klk.es` and
 gateway            2–10   stateless; Traefik owns rate limiting and retries
 core-api           2–20   core-worker    2–20   core-relay     1–32
 geodata-api        2–20   geodata-worker  2–20   geodata-relay  1–32
-activity-api       2–20   activity-worker 2–20   activity-relay 1–32
+activity-api       2–20   activity-worker 1–20   activity-relay 1–32
 admin-web          2–10   participant-web 2–20
 ```
 
