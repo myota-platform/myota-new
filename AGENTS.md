@@ -1069,9 +1069,11 @@ touches.
 ### The rules
 
 - **The options come from the authoritative list**, not from the screen's memory of it.
-  Where the list lives is a separate question — the vocabulary in
-  `web/admin/src/categories.js` is a named seam until A9 (#38) gives it a table and an
-  endpoint — but the control never ships its own copy of the values.
+  A category comes from `GET /v1/admin/categories`; a programme from `GET /v1/programmes`.
+  The control never ships its own copy of the values: A10 shipped an interim list so no
+  free-text category field existed for a release, and A9 replaced it with the catalogue.
+  The seam was named in the interface while it existed, which is what made replacing it a
+  change rather than an archaeology.
 - **Show the label and the code.** `Summit (summit)` in a drop-down, `Summit summit ×` as
   a chip. The label is for the person; the code is what the API takes, and an operator
   who only ever sees labels cannot read a log or a support ticket.
@@ -1093,10 +1095,29 @@ touches.
 - **Never render a raw identifier where a name exists.** A grant shows
   `Summits on the Air`, not `9a4f2c68…`; a short id is the fallback for a name the list does
   not carry, not the default.
-- **An interim source of options says so in the interface.** While A9 is open, the
-  category list is the starter vocabulary merged with the codes the loaded programmes use,
-  and the screen says that where the list is shown. A seam nobody can see becomes a
-  catalogue nobody maintains.
+- **An interim source of options says so in the interface.** A10 merged a starter list
+  with the codes the loaded programmes used, and the screen said so where the list was
+  shown. A seam nobody can see becomes a catalogue nobody maintains; naming it is what
+  lets the next chunk delete it (A9 did, in one commit).
+
+### The vocabulary is `core`'s, and one code has one name
+
+`category` is a table in `myota_core`, not a convention. A programme's
+`programme_entity_type` row carries the code and its own geometry policy; the **label**
+lives only in the catalogue, so renaming a category changes what every programme serves.
+
+- **A code is immutable and never deleted.** It is a key in `myota_core` and in
+  `myota_geo`, and entities, programmes and awards cite it. Retirement stops new use;
+  every existing reference keeps rendering.
+- **A programme cannot accept a code the catalogue does not offer or has retired**, and
+  the refusal names the code — a 409, not a silent skip, because a programme with an
+  unknown code is a programme whose imports cannot classify one entity.
+- **Retiring a code a live programme accepts is refused by name.** The refusal names the
+  programme and the remedy: archive or re-categorise it first. A draft or archived
+  programme does not block retirement — it is not live.
+- **The label is optional on the wire and ignored on write**, kept so a client written
+  against the older shape still parses. Reading `EntityType.label` from a request is a
+  bug: the catalogue is the answer.
 
 ### What it does not cover
 

@@ -18,6 +18,7 @@ import MfaEnrol from './views/MfaEnrol.vue'
 import Operations from './views/Operations.vue'
 import Geodata from './views/Geodata.vue'
 import Programmes from './views/Programmes.vue'
+import Categories from './views/Categories.vue'
 import Admins from './views/Admins.vue'
 import Participants from './views/Participants.vue'
 
@@ -36,6 +37,7 @@ const routes = [
   { path: '/operations', name: 'operations', component: Operations, meta: { title: 'Operations' } },
   { path: '/geodata', name: 'geodata', component: Geodata, meta: { title: 'Geodata' } },
   { path: '/programmes', name: 'programmes', component: Programmes, meta: { title: 'Programmes' } },
+  { path: '/categories', name: 'categories', component: Categories, meta: { title: 'Categories' } },
   { path: '/admins', name: 'admins', component: Admins, meta: { title: 'Admins' } },
   {
     path: '/participants',

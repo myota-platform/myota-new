@@ -360,12 +360,58 @@ CREATE TABLE IF NOT EXISTS programme (
     CONSTRAINT programme_status_known CHECK (status IN ('draft', 'active', 'archived'))
 );
 
+-- The category vocabulary: every code a programme may accept, and the one place a
+-- label is defined.
+--
+-- It exists because a code is a join key across two services: `geodata` validates an
+-- entity's `category_code` against the codes a programme accepts, so the set of legal
+-- codes has to be knowable rather than implicit in whatever was typed into a programme.
+-- Before this table, `summit` could be "Summit" in one programme and "SOTA summit" in
+-- another, and nothing noticed; a typo (`sumit`) was simply a second vocabulary word.
+--
+-- `retired` rather than deleted: existing entities, programmes and awards cite the code,
+-- and history has to keep rendering. Retirement stops new use; it does not erase the past.
+CREATE TABLE IF NOT EXISTS category (
+    code                    text        PRIMARY KEY,
+    label                   text        NOT NULL,
+    description             text        NOT NULL DEFAULT '',
+    -- The geometry this category accepts by default. A programme may narrow or widen it
+    -- in its own `programme_entity_type` row — a summit is a point in one programme and an
+    -- area in another — so this is a default, not a rule.
+    default_geometry_policy jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    status                  text        NOT NULL DEFAULT 'active',
+    created_at              timestamptz NOT NULL DEFAULT now(),
+    updated_at              timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT category_code_shape CHECK (code ~ '^[a-z0-9_]+$'),
+    CONSTRAINT category_status_known CHECK (status IN ('active', 'retired'))
+);
+
+-- The vocabulary the console offers on a fresh installation, so the first programme can
+-- be created without inventing a code. Reference data, like the role catalogue: the codes
+-- and labels are the same in every environment, so they live in the schema.
+--
+-- `ON CONFLICT DO NOTHING`, unlike the role catalogue: an operator who renames `park` to
+-- "National park" should keep that name across a migration run, and `DO UPDATE` would
+-- silently undo it.
+INSERT INTO category (code, label, default_geometry_policy) VALUES
+    ('summit',     'Summit',     '{"allowed": ["Point"]}'::jsonb),
+    ('region',     'Region',     '{"allowed": ["MultiPolygon"]}'::jsonb),
+    ('park',       'Park',       '{"allowed": ["Polygon", "MultiPolygon"]}'::jsonb),
+    ('island',     'Island',     '{"allowed": ["Polygon", "MultiPolygon"]}'::jsonb),
+    ('lake',       'Lake',       '{"allowed": ["Polygon", "MultiPolygon"]}'::jsonb),
+    ('trail',      'Trail',      '{"allowed": ["LineString", "MultiLineString"]}'::jsonb),
+    ('lighthouse', 'Lighthouse', '{"allowed": ["Point"]}'::jsonb),
+    ('castle',     'Castle',     '{"allowed": ["Point"]}'::jsonb)
+ON CONFLICT (code) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS programme_entity_type (
     programme_id    uuid        NOT NULL REFERENCES programme (id) ON DELETE CASCADE,
+    -- The code is a key into the catalogue, and the foreign key is added at the end of
+    -- this file because the catalogue rows have to exist first.
     category_code   text        NOT NULL,
-    label           text        NOT NULL,
-    -- Which geometry types this category accepts, so an import cannot put a polygon
-    -- where a summit point belongs.
+    -- Which geometry types this category accepts *in this programme*, so an import cannot
+    -- put a polygon where a summit point belongs. The label is not here: one code has one
+    -- name, and it lives in `category`.
     geometry_policy jsonb       NOT NULL DEFAULT '{}'::jsonb,
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),
@@ -571,3 +617,57 @@ CREATE TRIGGER programme_policy_version_no_update
 -- happened; this says why, which is what a later appeal asks.
 ALTER TABLE account ADD COLUMN IF NOT EXISTS closure_reason text;
 
+-- A9: codes a programme already use become catalogue entries, so an existing
+-- installation migrates without losing a category.
+--
+-- The block checks whether the `label` column still exists: on an upgrade it does, and
+-- the most-used label for each code is carried over; on a fresh database it does not, and
+-- there is nothing to carry. `mode()` over an empty group is null, so the code is the
+-- fallback. Written as dynamic SQL because a statement that names a column the fresh
+-- schema lacks would fail at parse time, before any IF could help.
+DO $backfill$
+DECLARE
+    has_label boolean;
+BEGIN
+    SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name = 'programme_entity_type'
+           AND column_name = 'label'
+    ) INTO has_label;
+
+    IF has_label THEN
+        EXECUTE $insert$
+            INSERT INTO category (code, label)
+            SELECT category_code, COALESCE(mode() WITHIN GROUP (ORDER BY label), category_code)
+              FROM programme_entity_type
+             GROUP BY category_code
+            ON CONFLICT (code) DO NOTHING
+        $insert$;
+    ELSE
+        INSERT INTO category (code, label)
+        SELECT DISTINCT category_code, category_code FROM programme_entity_type
+        ON CONFLICT (code) DO NOTHING;
+    END IF;
+END
+$backfill$;
+
+-- A9: the label moved to `category`, and the code became a foreign key.
+--
+-- Both are ALTERs rather than edits to the CREATE above alone, because the CREATE is a
+-- no-op on a database that already has the table. Idempotent like everything else here.
+ALTER TABLE programme_entity_type DROP COLUMN IF EXISTS label;
+
+DO $fk$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname = 'programme_entity_type_category_code_fkey'
+           AND conrelid = 'programme_entity_type'::regclass
+    ) THEN
+        ALTER TABLE programme_entity_type
+            ADD CONSTRAINT programme_entity_type_category_code_fkey
+            FOREIGN KEY (category_code) REFERENCES category (code) ON UPDATE RESTRICT;
+    END IF;
+END
+$fk$;

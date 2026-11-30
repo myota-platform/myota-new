@@ -60,6 +60,9 @@ tags:
   description: The signed-in account — its profile, callsigns and inbox.
 - name: programmes
   description: Programmes, their public content pages, and their policy.
+- name: categories
+  description: The category vocabulary. One code, one label — the join key between a programme's accepted categories in `myota_core`
+    and an entity's category in `myota_geo`.
 - name: admin-identity
   description: Two administration surfaces, not one. Admins grant authority and are the escalation path; participants are
     day-to-day support at volume. Different scopes, different guard rails, never one "Users" screen.
@@ -1408,6 +1411,282 @@ paths:
                   duplicateWindowDays: 0
         '404':
           $ref: '#/components/responses/ProblemNotFound'
+  /v1/categories:
+    get:
+      operationId: core.categories.listPublic
+      summary: The active category vocabulary
+      description: |
+        What a client needs to render a category picker: every code a programme may
+        accept today, with its label and the geometry it accepts by default.
+
+        Public and cacheable because it is reference data — the same answer for
+        everybody, changed rarely. `geodata` reads it the same way the participant app
+        does, rather than keeping a copy.
+      tags:
+      - categories
+      security: []
+      responses:
+        '200':
+          description: Every active category, in code order.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: public, max-age=300
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Category'
+              example:
+                items:
+                - code: summit
+                  label: Summit
+                  description: A hilltop with a prominence that qualifies it.
+                  status: active
+                  defaultGeometryPolicy:
+                    allowed:
+                    - Point
+                  programmes: 1
+                - code: park
+                  label: Park
+                  description: A protected area with a defined boundary.
+                  status: active
+                  defaultGeometryPolicy:
+                    allowed:
+                    - Polygon
+                    - MultiPolygon
+                  programmes: 1
+  /v1/admin/categories:
+    get:
+      operationId: core.adminCategories.list
+      summary: The whole vocabulary, including retired codes
+      description: Every code, retired ones included, with the number of programmes that accept it. The count is what makes
+        retirement's refusal legible before it happens.
+      tags:
+      - categories
+      security:
+      - adminBearer: []
+      - adminSession: []
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - active
+          - retired
+      responses:
+        '200':
+          description: One page of categories, in code order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - nextCursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Category'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+              example:
+                items:
+                - code: summit
+                  label: Summit
+                  description: A hilltop with a prominence that qualifies it.
+                  status: active
+                  defaultGeometryPolicy:
+                    allowed:
+                    - Point
+                  programmes: 1
+                nextCursor: null
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+    post:
+      operationId: core.adminCategories.create
+      summary: Introduce a category code
+      description: 'A code is a key in two databases, so it is immutable once created and unique forever: `409` if it exists,
+        retired or not. Re-introducing a retired code is a separate decision — see the retire operation''s reversal note —
+        not a second insert.'
+      tags:
+      - categories
+      security:
+      - adminBearer: []
+      - adminSession: []
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryCreate'
+            example:
+              code: glacier
+              label: Glacier
+              description: A permanent body of ice with a defined extent.
+              defaultGeometryPolicy:
+                allowed:
+                - Polygon
+                - MultiPolygon
+      responses:
+        '201':
+          description: The new category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+              example:
+                code: glacier
+                label: Glacier
+                description: A permanent body of ice with a defined extent.
+                status: active
+                defaultGeometryPolicy:
+                  allowed:
+                  - Polygon
+                  - MultiPolygon
+                programmes: 0
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '409':
+          description: The code already exists — active or retired. A code is a key.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /v1/admin/categories/{code}:
+    patch:
+      operationId: core.adminCategories.update
+      summary: Rename or describe a category
+      description: 'The code is immutable: it is a key in `myota_core` and in `myota_geo`, and entities cite it. What can
+        change is the label a person sees, the description, and the default geometry policy — a typo in a label should not
+        require a new code.'
+      tags:
+      - categories
+      security:
+      - adminBearer: []
+      - adminSession: []
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9_]+$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryUpdate'
+            example:
+              label: Glacier
+              description: A permanent body of ice with a defined extent.
+              defaultGeometryPolicy:
+                allowed:
+                - Polygon
+      responses:
+        '200':
+          description: The updated category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+              example:
+                code: glacier
+                label: Glacier
+                description: A permanent body of ice with a defined extent.
+                status: active
+                defaultGeometryPolicy:
+                  allowed:
+                  - Polygon
+                programmes: 2
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+  /v1/admin/categories/{code}/retire:
+    post:
+      operationId: core.adminCategories.retire
+      summary: Retire a category
+      description: |
+        Retirement stops new use and keeps every existing reference rendering: an
+        entity that carries the code keeps it, a programme that accepts it keeps
+        accepting it for entities it already holds, and an award that cites it keeps
+        citing it.
+
+        Refused while an **active** programme accepts the code, and the refusal names
+        the programmes — retiring a category out from under a live programme would make
+        its next import fail with a code nobody can fix from this screen. Archiving or
+        re-categorising the programme first is the remedy, and the refusal says so.
+      tags:
+      - categories
+      security:
+      - adminBearer: []
+      - adminSession: []
+      x-idempotency: not-applicable
+      x-idempotency-reason: Retiring a retired category is a no-op and returns the same row.
+      parameters:
+      - name: code
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9_]+$
+      responses:
+        '200':
+          description: The retired category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+              example:
+                code: castle
+                label: Castle
+                description: A fortified building.
+                status: retired
+                defaultGeometryPolicy:
+                  allowed:
+                  - Point
+                programmes: 0
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          description: An active programme still accepts the code; the refusal names it.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/admin/programmes:
     post:
       operationId: core.adminProgrammes.create
@@ -1546,12 +1825,10 @@ paths:
             example:
               entityTypes:
               - code: summit
-                label: Summit
                 geometryPolicy:
                   allowed:
                   - Point
               - code: region
-                label: Region
                 geometryPolicy:
                   allowed:
                   - MultiPolygon
@@ -1583,7 +1860,18 @@ paths:
         '404':
           $ref: '#/components/responses/ProblemNotFound'
         '409':
-          $ref: '#/components/responses/ProblemConflict'
+          description: A submitted code is absent from the catalogue or retired, or the default category is being removed.
+            The refusal names the code, so the console can point at the row instead of restating the rule.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: about:blank#conflict
+                title: Conflict
+                status: 409
+                detail: '`sumit` is not in the category catalogue. Choose a category from the catalogue, or add the code there
+                  first.'
   /v1/admin/programmes/{programmeId}/publish:
     post:
       operationId: core.adminProgrammes.publish
@@ -7944,22 +8232,125 @@ components:
       type: object
       required:
       - code
+      properties:
+        code:
+          type: string
+          pattern: ^[a-z0-9_]+$
+          description: A code from the category catalogue. An unknown or retired code is refused by `PUT …/entity-types` with
+            a `409` naming it.
+          examples:
+          - summit
+        label:
+          type: string
+          description: Ignored on write. The label is defined once, in the catalogue, and a programme serves that label rather
+            than its own copy of it — two names for one code is how `summit` and `SOTA summit` became different categories.
+            Kept in the schema so a client written against the older shape still parses.
+          deprecated: true
+        geometryPolicy:
+          type: object
+          description: Which geometry types this category accepts in this programme, so an import cannot put a polygon where
+            a summit point belongs. The catalogue holds a default; this row may narrow or widen it.
+          properties:
+            allowed:
+              type: array
+              items:
+                type: string
+                enum:
+                - Point
+                - LineString
+                - Polygon
+                - MultiPoint
+                - MultiLineString
+                - MultiPolygon
+    Category:
+      type: object
+      required:
+      - code
+      - label
+      - status
+      properties:
+        code:
+          type: string
+          pattern: ^[a-z0-9_]+$
+          description: Immutable. It is a key in this database and in `myota_geo`.
+        label:
+          type: string
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 2000
+        status:
+          type: string
+          enum:
+          - active
+          - retired
+        defaultGeometryPolicy:
+          type: object
+          description: The geometry a category accepts by default. A programme may override it in its own row.
+          properties:
+            allowed:
+              type: array
+              items:
+                type: string
+                enum:
+                - Point
+                - LineString
+                - Polygon
+                - MultiPoint
+                - MultiLineString
+                - MultiPolygon
+        programmes:
+          type: integer
+          minimum: 0
+          description: How many programmes accept this code, retired included.
+    CategoryCreate:
+      type: object
+      required:
+      - code
       - label
       properties:
         code:
           type: string
           pattern: ^[a-z0-9_]+$
-          examples:
-          - summit
+          maxLength: 48
         label:
           type: string
-        geometryPolicy:
+          minLength: 2
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 2000
+        defaultGeometryPolicy:
           type: object
-          description: Which geometry types this category accepts, so an import cannot put a polygon where a summit point
-            belongs.
           properties:
             allowed:
               type: array
+              minItems: 1
+              items:
+                type: string
+                enum:
+                - Point
+                - LineString
+                - Polygon
+                - MultiPoint
+                - MultiLineString
+                - MultiPolygon
+    CategoryUpdate:
+      type: object
+      properties:
+        label:
+          type: string
+          minLength: 2
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 2000
+        defaultGeometryPolicy:
+          type: object
+          properties:
+            allowed:
+              type: array
+              minItems: 1
               items:
                 type: string
                 enum:

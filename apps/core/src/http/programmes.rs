@@ -39,7 +39,9 @@ use uuid::Uuid;
 
 use crate::audit::{self, event};
 use crate::authority::Authority;
-use crate::http::{body_problem, principal_from, require_fresh, require_scope, AppState};
+use crate::http::{
+    body_problem, categories, principal_from, require_fresh, require_scope, AppState,
+};
 use crate::outbox;
 use crate::problem::{Problem, ProblemType};
 
@@ -120,15 +122,19 @@ pub(crate) fn routes() -> Router<AppState> {
 
 // ── shapes ────────────────────────────────────────────────────────────────────
 
-/// One accepted entity type.
+/// One accepted entity type, as served.
+///
+/// The label comes from the catalogue rather than from the programme's row: one code has
+/// one name, and a programme that carried its own copy is how `summit` and `SOTA summit`
+/// became two categories that meant the same thing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntityTypeView {
     /// Machine code, `^[a-z0-9_]+$`.
     pub code: String,
-    /// What a person calls it.
+    /// What a person calls it — the catalogue's label.
     pub label: String,
-    /// Which geometry types the category accepts.
+    /// Which geometry types the category accepts in this programme.
     pub geometry_policy: serde_json::Value,
 }
 
@@ -248,7 +254,12 @@ struct CreateProgramme {
 #[serde(rename_all = "camelCase")]
 struct EntityTypeInput {
     code: String,
-    label: String,
+    /// Accepted and ignored. The label lives in the catalogue; a client written against
+    /// the older shape still sends one, and refusing it would break that client for a
+    /// field we no longer read. The underscore is what says "parsed, deliberately unused"
+    /// to a reader and to the compiler.
+    #[serde(rename = "label", default)]
+    _label: Option<String>,
     #[serde(default)]
     geometry_policy: Option<serde_json::Value>,
 }
@@ -369,9 +380,6 @@ fn validate_entity_types(input: &[EntityTypeInput]) -> Result<(), String> {
         if !seen.insert(entity_type.code.clone()) {
             return Err(format!("{:?} is listed twice.", entity_type.code));
         }
-        if entity_type.label.trim().is_empty() {
-            return Err(format!("{} has no label.", entity_type.code));
-        }
         if let Some(policy) = &entity_type.geometry_policy {
             let allowed = policy.get("allowed").and_then(|value| value.as_array());
             let Some(allowed) = allowed else {
@@ -439,6 +447,12 @@ async fn create_programme(
         ));
     }
     validate_entity_types(&body.entity_types).map_err(validation)?;
+    let codes: Vec<String> = body
+        .entity_types
+        .iter()
+        .map(|entity_type| entity_type.code.clone())
+        .collect();
+    crate::http::categories::ensure_categories_are_acceptable(&state.pool, &codes).await?;
     if !body
         .entity_types
         .iter()
@@ -717,6 +731,17 @@ async fn set_entity_types(
 
     let Json(body) = body.map_err(body_problem)?;
     validate_entity_types(&body.entity_types).map_err(validation)?;
+
+    // Every code has to exist in the catalogue and still be active. A programme that
+    // accepts an unknown code is a programme whose imports cannot classify a single
+    // entity, and the failure would surface in `geodata` far from the decision that
+    // caused it.
+    let codes: Vec<String> = body
+        .entity_types
+        .iter()
+        .map(|entity_type| entity_type.code.clone())
+        .collect();
+    categories::ensure_categories_are_acceptable(&state.pool, &codes).await?;
 
     // The default category must survive the replacement, or the programme has a default it
     // no longer accepts.
@@ -1714,10 +1739,11 @@ async fn load_entity_types(
     programme_id: Uuid,
 ) -> Result<Vec<EntityTypeView>, Problem> {
     let rows = sqlx::query_as::<_, (String, String, serde_json::Value)>(
-        "SELECT category_code, label, geometry_policy
-           FROM programme_entity_type
-          WHERE programme_id = $1
-          ORDER BY category_code",
+        "SELECT t.category_code, c.label, t.geometry_policy
+           FROM programme_entity_type t
+           JOIN category c ON c.code = t.category_code
+          WHERE t.programme_id = $1
+          ORDER BY t.category_code",
     )
     .bind(programme_id)
     .fetch_all(pool)
@@ -1811,17 +1837,20 @@ async fn insert_entity_types(
 ) -> Result<(), Problem> {
     for entity_type in entity_types {
         sqlx::query(
-            "INSERT INTO programme_entity_type (programme_id, category_code, label, geometry_policy)
-             VALUES ($1, $2, $3, $4)
+            "INSERT INTO programme_entity_type (programme_id, category_code, geometry_policy)
+             VALUES ($1, $2, $3)
              ON CONFLICT (programme_id, category_code) DO UPDATE
-                 SET label = EXCLUDED.label,
-                     geometry_policy = EXCLUDED.geometry_policy,
+                 SET geometry_policy = EXCLUDED.geometry_policy,
                      updated_at = now()",
         )
         .bind(programme_id)
         .bind(&entity_type.code)
-        .bind(entity_type.label.trim())
-        .bind(entity_type.geometry_policy.clone().unwrap_or_else(|| serde_json::json!({})))
+        .bind(
+            entity_type
+                .geometry_policy
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({})),
+        )
         .execute(&mut **transaction)
         .await
         .map_err(internal)?;
@@ -1884,7 +1913,7 @@ mod tests {
     fn entity_type(code: &str) -> EntityTypeInput {
         EntityTypeInput {
             code: code.into(),
-            label: code.into(),
+            _label: None,
             geometry_policy: None,
         }
     }

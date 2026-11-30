@@ -77,6 +77,7 @@ erDiagram
     callsign ||--o{ callsign_evidence : "justified by"
     role_definition ||--o{ account_role : "defines"
     account ||--o{ account_role : "granted"
+    category ||--o{ programme_entity_type : "accepted as"
     programme ||--o{ programme_entity_type : "accepts"
     programme ||--o{ programme_content : "publishes"
     programme ||--o{ programme_policy_version : "publishes"
@@ -121,7 +122,8 @@ This is the only database the gateway may ask `core` about.
 | Table | Key columns | Notes |
 | --- | --- | --- |
 | `programme` | `id`, `slug` UNIQUE, `name`, `status`, `default_entity_type` | `status ∈ (draft, active, archived)`. |
-| `programme_entity_type` | `programme_id`, `category_code`, `label`, `geometry_policy jsonb` | Which categories a programme accepts. |
+| `category` | `code` PK, `label`, `description`, `default_geometry_policy jsonb`, `status` | The vocabulary. One code, one label — the join key between a programme's accepted categories here and an entity's `category_code` in `myota_geo`. `status ∈ (active, retired)`; retired, never deleted, because entities, programmes and awards cite the code. Seeded with eight starter codes. |
+| `programme_entity_type` | `programme_id`, `category_code` FK → `category`, `geometry_policy jsonb` | Which categories a programme accepts, and the geometry each accepts **in this programme** — a summit is a point in one and an area in another. The label is deliberately not here: one code has one name, or `summit` and `SOTA summit` become two categories that mean the same thing. |
 | `programme_content` | `id`, `programme_id`, `kind`, `locale`, `body_markdown`, `status`, `published_at` | One live document per `(kind, locale)` — publishing supersedes the previous one rather than unpublishing it. |
 | `programme_policy_version` | `id`, `programme_id`, `version`, `rules jsonb`, `published_at` | **Immutable, enforced by a trigger** (`programme_policy_version_no_update` raises on `UPDATE` and `DELETE`). An award cites the rules it was evaluated under; superseding is a new version, and there is no other way. |
 | `programme_policy_draft` | `id`, `programme_id`, `version`, `rules jsonb`, `status`, `reviewer_id`, `decided_at`, `published_at` | `status ∈ (draft, in_review, approved, rejected)`. `published_at` is set once; publishing the same draft twice is refused. The version number is taken at publication, not at creation: two drafts prepared against one published version both say "next", and only one gets to be. |

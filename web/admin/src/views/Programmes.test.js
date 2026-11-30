@@ -37,6 +37,20 @@ function programmeFixture() {
   }
 }
 
+const CATALOGUE = [
+  { code: 'summit', label: 'Summit', status: 'active', defaultGeometryPolicy: { allowed: ['Point'] }, programmes: 1 },
+  { code: 'park', label: 'Park', status: 'active', defaultGeometryPolicy: { allowed: ['Polygon'] }, programmes: 0 },
+  { code: 'castle', label: 'Castle', status: 'retired', defaultGeometryPolicy: { allowed: ['Point'] }, programmes: 1 },
+]
+
+/** What the server does: a programme serves the catalogue's label, not its own. */
+function withCatalogueLabels(entityTypes) {
+  return entityTypes.map((entry) => ({
+    ...entry,
+    label: CATALOGUE.find((category) => category.code === entry.code)?.label ?? entry.code,
+  }))
+}
+
 let programme
 
 beforeEach(() => {
@@ -44,10 +58,11 @@ beforeEach(() => {
   api.mockReset()
   api.mockImplementation(async (path, options = {}) => {
     if (path.startsWith('/v1/programmes?')) return { items: [programme], nextCursor: null }
+    if (path.startsWith('/v1/admin/categories?')) return { items: CATALOGUE, nextCursor: null }
     if (path === '/v1/programmes/sota/content') return { items: [] }
     if (path.startsWith(`/v1/admin/programmes/${programme.id}/policy-drafts`)) return { items: [] }
     if (path === `/v1/admin/programmes/${programme.id}/entity-types` && options.method === 'PUT') {
-      programme = { ...programme, entityTypes: options.body.entityTypes }
+      programme = { ...programme, entityTypes: withCatalogueLabels(options.body.entityTypes) }
       return programme
     }
     if (path === `/v1/admin/programmes/${programme.id}` && options.method === 'PATCH') {
@@ -59,7 +74,7 @@ beforeEach(() => {
 })
 
 async function openTheProgramme() {
-  const wrapper = mount(Programmes)
+  const wrapper = mount(Programmes, { global: { stubs: { RouterLink: true } } })
   await flushPromises()
   const open = wrapper.findAll('button').find((button) => button.text() === 'Open')
   await open.trigger('click')
@@ -79,6 +94,13 @@ describe('Programmes', () => {
       false,
     )
     expect(categorySelect(wrapper).text()).toContain('Park (park)')
+  })
+
+  it('offers only active catalogue codes, never a retired one', async () => {
+    const wrapper = await openTheProgramme()
+    const options = categorySelect(wrapper).findAll('option').map((option) => option.text())
+    expect(options).toContain('Park (park)')
+    expect(options.join(' ')).not.toContain('Castle')
   })
 
   it('adds a category by sending the whole set, and keeps the panel open', async () => {
@@ -110,7 +132,7 @@ describe('Programmes', () => {
   })
 
   it('keeps the default category inside the set on the create form', async () => {
-    const wrapper = mount(Programmes)
+    const wrapper = mount(Programmes, { global: { stubs: { RouterLink: true } } })
     await flushPromises()
     await wrapper.findAll('button').find((button) => button.text() === 'New programme').trigger('click')
 

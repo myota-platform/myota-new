@@ -104,6 +104,12 @@ pub mod event {
     pub const POLICY_REJECTED: &str = "programmes.policy_rejected";
     /// A programme was published.
     pub const PROGRAMME_PUBLISHED: &str = "programmes.programme_published";
+    /// A category code was introduced into the vocabulary.
+    pub const CATEGORY_CREATED: &str = "programmes.category_created";
+    /// A category's label, description or default geometry policy changed.
+    pub const CATEGORY_UPDATED: &str = "programmes.category_updated";
+    /// A category was retired: no new programme may accept it.
+    pub const CATEGORY_RETIRED: &str = "programmes.category_retired";
     /// A programme was archived.
     pub const PROGRAMME_ARCHIVED: &str = "programmes.programme_archived";
     /// A policy draft was published as an immutable version.

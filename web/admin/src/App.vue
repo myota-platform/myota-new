@@ -15,6 +15,7 @@ const sections = [
   { path: '/operations', label: 'Operations' },
   { path: '/geodata', label: 'Geodata' },
   { path: '/programmes', label: 'Programmes' },
+  { path: '/categories', label: 'Categories' },
   { path: '/admins', label: 'Admins' },
   { path: '/participants', label: 'Participants' },
 ]

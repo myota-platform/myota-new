@@ -17,7 +17,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ApiError, api } from '../api.js'
 import CategoryPicker from '../components/CategoryPicker.vue'
 import ReauthDialog from '../components/ReauthDialog.vue'
-import { asEntityTypeSet, knownCategories } from '../categories.js'
+import { useCategories } from '../useCategories.js'
 import { useReauth } from '../useReauth.js'
 
 const loading = ref(true)
@@ -40,8 +40,10 @@ const reauth = useReauth()
 /** The new-programme form. */
 const creating = reactive({ open: false, busy: false, error: null, slug: '', name: '', defaultEntityType: '', entityTypes: [] })
 
-/** The categories this screen offers: the vocabulary, never a typed code. */
-const vocabulary = computed(() => knownCategories(programmes.value))
+/** The catalogue: the one place a category code means something. */
+const catalogue = useCategories()
+/** What a programme may choose — active codes only; a retired one is history. */
+const vocabulary = computed(() => catalogue.active.value)
 
 /** Changing a live programme's category set. */
 const categories = reactive({ busy: false, error: null })
@@ -129,6 +131,14 @@ async function reloadSelected() {
   else selected.value = null
 }
 
+/** Only the fields the endpoint takes: the label is the catalogue's, not the client's. */
+function entityTypesOf(categories) {
+  return categories.map((entry) => ({
+    code: entry.code,
+    ...(entry.geometryPolicy ? { geometryPolicy: entry.geometryPolicy } : {}),
+  }))
+}
+
 /** Keeps the default inside the set: removing it from the create form falls back to the first. */
 function chooseCategories(next) {
   creating.entityTypes = next
@@ -139,7 +149,7 @@ function chooseCategories(next) {
 
 async function createProgramme() {
   creating.error = null
-  const entityTypes = asEntityTypeSet(creating.entityTypes)
+  const entityTypes = entityTypesOf(creating.entityTypes)
   if (!entityTypes.length) {
     creating.error = 'Choose at least one category.'
     return
@@ -215,7 +225,7 @@ async function replaceCategories(next) {
     () =>
       api(`/v1/admin/programmes/${detail.programme.id}/entity-types`, {
         method: 'PUT',
-        body: { entityTypes: asEntityTypeSet(next) },
+        body: { entityTypes: entityTypesOf(next) },
       }),
     `Changing the categories of ${detail.programme.name}`,
   )
@@ -345,7 +355,9 @@ function when(value) {
   return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-onMounted(() => load())
+onMounted(async () => {
+  await Promise.all([load(), catalogue.load()])
+})
 </script>
 
 <template>
@@ -401,8 +413,12 @@ onMounted(() => load())
               legend="Categories the programme accepts"
               @update:model-value="chooseCategories"
             />
-            <p v-if="!vocabulary.length" class="hint">
-              No category vocabulary could be loaded, so there is nothing to choose from yet.
+            <p v-if="catalogue.error.value" class="alert" role="alert" style="margin: 8px 0 0">
+              {{ catalogue.error.value }} A programme cannot be created until the catalogue
+              loads.
+            </p>
+            <p v-else-if="!vocabulary.length" class="hint">
+              The catalogue has no active categories, so there is nothing to choose from yet.
             </p>
           </div>
           <div class="field" style="margin: 0">
@@ -565,9 +581,10 @@ onMounted(() => load())
                         <p class="tiny" style="margin: 12px 0 0">
                           A category removed here stops being valid for <em>new</em> entities;
                           the ones already carrying it keep it. The default category cannot be
-                          removed until another is made the default. The list is the vocabulary
-                          this installation knows — the managed catalogue (A9, #38) will
-                          replace it.
+                          removed until another is made the default. The list is the
+                          <RouterLink to="/categories">category catalogue</RouterLink> — active
+                          codes only. A retired code already accepted here keeps rendering, but
+                          cannot be added back.
                         </p>
                       </div>
 

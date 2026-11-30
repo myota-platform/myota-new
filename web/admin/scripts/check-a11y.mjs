@@ -23,7 +23,7 @@
 
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
-import { readFile, access, mkdtemp, rm } from 'node:fs/promises'
+import { readFile, readdir, access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -174,6 +174,29 @@ async function main() {
       problems.push(`requests left the origin: ${[...new Set(foreign)].join(', ')}`)
     }
     console.log(`ok    ${requests.length} request(s), all same-origin`)
+
+    // ── no category is typed by hand, in the bundle that ships ────────────────
+    //
+    // A9's acceptance, checked against `dist/` rather than the source: the free-text
+    // category textarea (`#new-types`) is the thing that was replaced, and a component
+    // that reappeared in a screen nobody looked at would still be in the bundle. The
+    // catalogue has one source, too — `GET /v1/admin/categories` — so the interim
+    // vocabulary's name must not survive anywhere.
+    const bundle = (await readdir(path.join(DIST, 'assets')))
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => path.join(DIST, 'assets', name))
+    const scripts = await Promise.all(bundle.map((file) => readFile(file, 'utf8')))
+    const shipped = scripts.join('\n')
+
+    for (const forbidden of ['new-types', 'STARTER_CATEGORIES', 'code:Label']) {
+      if (shipped.includes(forbidden)) {
+        problems.push(`the bundle still carries ${forbidden}: a category may not be typed`)
+      }
+    }
+    if (!shipped.includes('/v1/admin/categories')) {
+      problems.push('the bundle never asks for /v1/admin/categories: the picker is not fed by the catalogue')
+    }
+    console.log('ok    no free-text category field; the catalogue comes from the API')
 
     // ── axe-core, for the elements behind the score ───────────────────────────
     const axeBrowser = await chromium.launch()
