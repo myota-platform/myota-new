@@ -1,0 +1,12 @@
+# Never package the secrets.
+#
+# `deploy/myota/secrets/` holds the SOPS files: database passwords, the core signing
+# seed, the MFA key, the service-client secrets, the S3 credentials. They are encrypted,
+# and shipping them still publishes every ciphertext to a public OCI artifact — one
+# compromise of the age key away from the whole set — and makes each rotation a chart
+# version bump, because the artifact's contents change. ADR-0003 says these are applied by
+# hand; a chart that carries them is a second delivery path nobody audited.
+#
+# `tools/check_deploy.py` packages the chart and fails if this file stops excluding them.
+secrets/
+secrets/*

@@ -78,6 +78,22 @@ jobs:
       - name: bundles pin the chart this repository publishes
         run: python3 tools/check_fleet_bundles.py --check
 
+      # A packaged chart is a public artifact. It carried `secrets/` until 0.11.2, which
+      # made every secret rotation a version bump and put every ciphertext one age-key leak
+      # from disclosure. `.helmignore` excludes them; this is the assertion that it does,
+      # because a rule that is silently deleted looks exactly like a rule that works.
+      - name: the packaged chart carries no secrets
+        run: |
+          set -euo pipefail
+          helm package deploy/myota --destination "$RUNNER_TEMP" >/dev/null
+          tarball=$(ls "$RUNNER_TEMP"/myota-*.tgz | tail -1)
+          if tar -tzf "$tarball" | grep -qi 'secrets/'; then
+            echo "::error::$tarball contains secrets/ — deploy/myota/.helmignore is not excluding them"
+            tar -tzf "$tarball" | grep -i 'secrets/'
+            exit 1
+          fi
+          echo "ok    $(basename "$tarball") carries no secrets"
+
   schema:
     name: schema
     runs-on: ubuntu-24.04
