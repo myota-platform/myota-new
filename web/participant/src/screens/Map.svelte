@@ -80,10 +80,15 @@
     }
   }
 
+  let closeButton = $state(null)
+
   function open(place) {
     selected = place
     selectedId = place.id
     sheet?.showModal()
+    // Focus the first control rather than the dialog: a ring around the whole card says
+    // "the card has focus", which is not something a person can act on.
+    closeButton?.focus()
   }
 
   function close() {
@@ -193,18 +198,6 @@
     <div class="row"><span class="d" style="background:var(--ochre)"></span>Under review</div>
   </div>
 
-  <!-- Where this viewport is, at its corners. A graticule with no labels is a grid; with
-       two numbers on it, it is a place on Earth. -->
-  <span class="map-corner map-corner--tl tiny" aria-hidden="true">
-    {formatLatitude(boundsOf(view).maxLat)}
-  </span>
-  <span class="map-corner map-corner--bl tiny" aria-hidden="true">
-    {formatLatitude(boundsOf(view).minLat)}
-  </span>
-  <span class="map-corner map-corner--br tiny" aria-hidden="true">
-    {formatLongitude(boundsOf(view).maxLon)}
-  </span>
-
   <p class="map-status tiny" role="status" aria-live="polite">
     {#if loading}
       Reading places in this viewport…
@@ -213,6 +206,14 @@
     {/if}
   </p>
 </div>
+
+<!-- Where this viewport is. A graticule with no numbers is a grid; with four, it is a place
+     on Earth — and one strip reads better than four labels competing with the legend. -->
+<p class="map-bounds tiny" aria-hidden="true">
+  {formatLatitude(boundsOf(view).minLat)} – {formatLatitude(boundsOf(view).maxLat)}
+  · {formatLongitude(boundsOf(view).maxLon)} – {formatLongitude(boundsOf(view).minLon)}
+  <span class="faint">· span {view.span < 1 ? view.span.toFixed(2) : view.span.toFixed(0)}°</span>
+</p>
 
 <dialog
   bind:this={sheet}
@@ -250,7 +251,9 @@
       a place is; it does not yet know who worked it.
     </p>
     <div class="row" style="margin-top:16px">
-      <button class="btn-soft btn-line" type="button" onclick={close}>Close</button>
+      <button class="btn-soft btn-line" type="button" bind:this={closeButton} onclick={close}>
+        Close
+      </button>
       {#if point}
         <button
           class="btn-soft btn-line"
@@ -301,6 +304,12 @@
     box-shadow: var(--sh-3);
     max-width: min(460px, 92vw);
   }
+  /* The dialog element itself takes focus when it opens, and the browser draws its focus ring
+     around the whole card — noise, not a control. Focus is moved to the Close button below,
+     which shows its own ring. */
+  .sheet-dialog:focus {
+    outline: none;
+  }
   .sheet-dialog::backdrop {
     background: rgba(52, 42, 32, 0.32);
   }
@@ -338,24 +347,14 @@
     }
   }
 
-  .map-corner {
-    position: absolute;
-    z-index: 3;
+  .map-bounds {
+    margin: 8px 2px 0;
     color: var(--ink-3);
     font-variant-numeric: tabular-nums;
-    pointer-events: none;
   }
-  .map-corner--tl {
-    left: 12px;
-    top: 10px;
-  }
-  .map-corner--bl {
-    left: 12px;
-    bottom: 10px;
-  }
-  .map-corner--br {
-    right: 12px;
-    bottom: 10px;
+  .faint {
+    color: var(--ink-3);
+    opacity: 0.75;
   }
 
   .map-status {
