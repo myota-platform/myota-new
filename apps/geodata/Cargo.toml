@@ -34,6 +34,9 @@ sqlx = { version = "0.8", default-features = false, features = [
     "uuid",
     "chrono",
     "json",
+    # `FromRow` on a named struct: a list query has nine columns, and a nine-tuple is a
+    # row whose fields are `row.3` in every reader's head.
+    "derive",
 ] }
 
 serde = { version = "1", features = ["derive"] }

@@ -102,6 +102,13 @@ most important rule in this repository.
   holds *for the same programme*, and no actor can revoke their own last administrator
   role. Both rules live in `apps/core/src/authority.rs` and are evaluated at write time.
 
+- **The public catalogue is read, not projected.** Where `geodata` needs a name `core` owns —
+  a programme slug, a category code — it reads `core`'s *public* endpoint and caches the
+  answer for five minutes ([ADR-0016](docs/decisions/0016-geodata-reads-the-public-catalogue.md)).
+  This is not an exception to "no composition across services": it validates a write and
+  resolves a filter, never grants authority, and reads what a browser already fetches. A
+  *private* or *authorisation* question still goes to `POST /internal/authorize`.
+
 See [ADR-0001](docs/decisions/0001-service-boundaries-follow-databases.md).
 
 ## 3. Communication between services via pubsub

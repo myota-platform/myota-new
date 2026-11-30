@@ -14,8 +14,8 @@
     <span class="tagline">Welcome back, {session.displayName ?? 'operator'}</span>
     <h1>Find a place worth <em>activating</em>.</h1>
     <p class="lede">
-      The catalogue is being loaded. Until it is, your account and your session are the two
-      things that work — and both of them are real.
+      Your account is live, and so is the catalogue API. The screens that draw it arrive with
+      P4; what is here today is real, and what is not says so.
     </p>
   </section>
 
@@ -34,9 +34,9 @@
     </div>
     <div class="card-body">
       <p class="tx" style="margin:0">
-        Nothing to show yet. The public catalogue — entities, geometry and which programmes
-        each one belongs to — arrives with <strong>P3</strong>, and this screen lists it with
-        <strong>P4</strong>.
+        The catalogue is live on the API — places, their geometry and the programmes they
+        belong to — and this screen lists it with <strong>P4</strong>. Until then the search
+        above is deliberately disabled rather than answering from invented data.
       </p>
       <p class="tiny" style="margin:12px 0 0">
         You are signed in as {session.email ?? 'a participant'}. Your

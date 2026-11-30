@@ -42,6 +42,8 @@ pub struct AppState {
     pub storage: Option<Arc<s3::Client>>,
     /// The category vocabulary, cached.
     pub catalogue: Arc<Catalogue>,
+    /// Programme slugs, resolved to the ids `entity.programme_id` holds.
+    pub programmes: Arc<crate::programmes::Programmes>,
 }
 
 impl AppState {
@@ -54,12 +56,14 @@ impl AppState {
             .map(|storage| Arc::new(s3::Client::new(storage.clone())));
         let guard = Arc::new(Guard::new(&config));
         let catalogue = Arc::new(Catalogue::new(&config));
+        let programmes = Arc::new(crate::programmes::Programmes::new(&config));
         Self {
             pool,
             config,
             guard,
             storage,
             catalogue,
+            programmes,
         }
     }
 

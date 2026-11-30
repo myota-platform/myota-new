@@ -52,7 +52,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             gateway = container "API Gateway" "Single entry point. Holds the composed OpenAPI contract, serves the playground at /docs, routes by prefix, and enforces the session audience against the route class. Stateless; no database." "Go 1.24, Chi"
 
             core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger. Two Deployments from one image: core serves HTTP, core-worker claims notification.send jobs and delivers. A relay mode is planned and not built." "Rust 2024, Axum, SQLx"
-            geodata = container "geodata" "Spatial catalogue: entities and geometry, source adapters and imports, conflation, review, and provenance. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
+            geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_AsMVT, source adapters and imports, conflation, review, and provenance. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
             activity = container "activity" "Activations, QSOs and ADIF import, award definitions and issuance, statistics and leaderboards." "Go 1.24, Echo, pgx"
 
             adminWeb = container "Admin Console" "Operator interface: sign-in with a second factor, imports and review, programmes and awards, identity administration. Holds no token in storage: the refresh credential is an HttpOnly cookie and the access token lives in memory." "Vue 3, Vite" "Static"
@@ -94,6 +94,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
         gateway -> core "Routes /v1/auth, /v1/me, /v1/programmes, /v1/admin/auth" "HTTPS"
         gateway -> geodata "Routes /v1/entities, /v1/imports, /v1/tiles, /v1/proposals" "HTTPS"
+        participant -> geodata "Reads the published catalogue and the map tiles, anonymously" "HTTPS"
         gateway -> activity "Routes /v1/activations, /v1/qsos, /v1/awards, /v1/statistics" "HTTPS"
 
         // ------------------------------------------------------------------
@@ -135,6 +136,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // service token from the client-credentials exchange; the answer is recomputed
         // from the open grants rather than read from the caller's token.
         geodata -> core "Asks whether an account may review or import (POST /internal/authorize)" "HTTPS, 2s timeout, 60 s service token"
+        geodata -> core "Reads the category vocabulary and the programme slugs, cached 5 minutes" "HTTPS, public"
         activity -> core "Asks whether an account may manage awards (POST /internal/authorize)" "HTTPS, 2s timeout, 60 s service token"
         activity -> geodata "Reads entity geometry when an activation closes" "HTTPS, 2s timeout"
         geodata -> activity "Reads deletion impact before retiring an entity" "HTTPS, 2s timeout"

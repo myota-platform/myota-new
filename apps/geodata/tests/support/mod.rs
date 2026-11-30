@@ -15,7 +15,8 @@
 //! speak HTTP:
 //!
 //!   * `FakeCore` publishes a JWKS, mints tokens with a key it holds, answers
-//!     `/internal/token` and `/internal/authorize`, and serves `/v1/categories`.
+//!     `/internal/token` and `/internal/authorize`, and serves `/v1/categories` and
+//!     `/v1/programmes`.
 //!   * `FakeS3` implements the four S3 calls the pipeline makes: create, upload a part,
 //!     complete, read.
 //!
@@ -218,6 +219,38 @@ impl Harness {
         (status, headers, json)
     }
 
+    /// Sends a request and returns the body's **bytes**.
+    ///
+    /// `send` parses JSON, which is wrong for a vector tile: the bytes are the point, and a
+    /// lossy UTF-8 round trip would compare two different corruptions and call them equal.
+    pub async fn send_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, value);
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).expect("building the request"))
+            .await
+            .expect("the router answers");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("reading the body")
+            .to_bytes()
+            .to_vec();
+        (status, headers, bytes)
+    }
+
     /// Sends a request with a raw body and an explicit content type.
     ///
     /// `send` builds a JSON body from a `Value`; this exists for the case a `Value` cannot
@@ -317,6 +350,8 @@ pub struct FakeCore {
     signing: SigningKey,
     /// Whether `/internal/authorize` says yes. A test flips it to check a refusal.
     pub allow: Arc<AtomicBool>,
+    /// The programmes this stand-in knows, so `?programme=<slug>` resolves.
+    programmes: Arc<Mutex<Vec<(String, Uuid)>>>,
 }
 
 impl FakeCore {
@@ -325,15 +360,18 @@ impl FakeCore {
         let signing = SigningKey::from_bytes(&[7_u8; 32]);
         let allow = Arc::new(AtomicBool::new(true));
 
+        let programmes = Arc::new(Mutex::new(Vec::new()));
         let state = CoreState {
             signing: signing.clone(),
             allow: Arc::clone(&allow),
+            programmes: Arc::clone(&programmes),
         };
         let app = Router::new()
             .route("/internal/auth/jwks", get(jwks))
             .route("/internal/token", post(token_exchange))
             .route("/internal/authorize", post(authorize))
             .route("/v1/categories", get(categories))
+            .route("/v1/programmes", get(programme_list))
             .with_state(state);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -348,7 +386,16 @@ impl FakeCore {
             url: format!("http://{address}"),
             signing,
             allow,
+            programmes,
         }
+    }
+
+    /// Makes `slug` resolve to `id`, as `core` would.
+    pub fn register_programme(&self, slug: &str, id: Uuid) {
+        self.programmes
+            .lock()
+            .expect("the programme list")
+            .push((slug.to_string(), id));
     }
 
     /// Mints an access token the way `core` does.
@@ -385,6 +432,19 @@ impl FakeCore {
 struct CoreState {
     signing: SigningKey,
     allow: Arc<AtomicBool>,
+    /// The programmes this stand-in says exist, as `(slug, id)`.
+    programmes: Arc<Mutex<Vec<(String, Uuid)>>>,
+}
+
+async fn programme_list(State(state): State<CoreState>) -> Json<Value> {
+    let entries = state.programmes.lock().expect("the programme list").clone();
+    Json(json!({
+        "items": entries
+            .into_iter()
+            .map(|(slug, id)| json!({ "id": id, "slug": slug, "name": slug, "status": "active" }))
+            .collect::<Vec<_>>(),
+        "nextCursor": null,
+    }))
 }
 
 async fn jwks(State(state): State<CoreState>) -> Json<Value> {

@@ -181,6 +181,11 @@ checks rather than composition — scope introspection, entity geometry at
 activation close, and deletion impact — each with a 2 s timeout and a documented
 fallback. A chain of more than one synchronous hop is forbidden.
 
+Two **public** reads are the exception that is not one: `geodata` reads `core`'s category
+vocabulary and programme slugs over HTTP, cached for five minutes. They are not composed
+into a user response — they validate a write and resolve a filter — and they are reads of
+what a browser already fetches, so caching them cannot make an authorisation decision stale.
+
 There is no NATS, no Redis, no RabbitMQ. The reasoning — including what it costs —
 is in [ADR-0004](../decisions/0004-drop-message-broker.md) and
 [messaging.md](messaging.md).
@@ -330,6 +335,41 @@ Heavy parsing and geometry work runs in `geodata-worker`; the API only creates
 runs and serves status.
 
 See [geodata-imports.md](geodata-imports.md).
+
+## The public catalogue: reads, and tiles without a tile server
+
+Participants and anonymous visitors read the published catalogue through `geodata`:
+
+```
+GET /v1/entities?q=&bbox=&programme=&category=&cursor=&limit=
+GET /v1/entities/{id}
+GET /v1/tiles/{z}/{x}/{y}.mvt
+```
+
+Three properties are load-bearing.
+
+- **Published means published.** A `draft` or `in_review` entity answers `404` to anyone
+  without the `geodata.review` scope — not `403`, because "this exists but you may not see
+  it" is itself a statement about a catalogue that has not been announced. Asking for
+  `?status=draft` without the scope is refused rather than silently downgraded.
+- **The list is not the detail.** A list row carries the centroid and no geometry: a map
+  viewport of 200 places should not be 200 polygons. The polygon is one request away, and
+  the shapes a map actually draws come from tiles.
+- **Tiles are `ST_AsMVT`.** No tile server, no pre-rendered cache to invalidate: PostGIS
+  builds the MVT from the published catalogue with a `GiST`-backed `&&` on the geometry and
+  `ST_AsMVTGeom` to clip. The features are ordered by `id` before aggregation, so the same
+  `z/x/y` produces the same bytes — which is what makes a strong `ETag` and a `304` possible.
+
+Two lookups reach `core` synchronously, both cached for five minutes and both public reads of
+data an administrator set: the category vocabulary (`GET /v1/categories`) and the programme
+slugs (`GET /v1/programmes`, so `?programme=pota` can become the uuid `entity.programme_id`
+holds). They are not in the "three narrow internal calls" below because they are not
+authorised calls: they read what any browser can read, and a cache miss degrades to a named
+error rather than to an unvalidated import.
+
+Measured at 10 000 published entities, on the cluster's PostGIS, with the indexes the
+baseline creates: a selective bounding box is 0.15 ms, the same box over the whole country
+(which sorts every row) is 6.2 ms, a text search is 2.7 ms, and a zoom-8 tile is 0.19 ms.
 
 ## Files live in Silo
 
