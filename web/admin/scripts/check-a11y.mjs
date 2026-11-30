@@ -163,6 +163,10 @@ async function main() {
     await page.goto(`${origin}/login`, { waitUntil: 'networkidle' })
     await browser.close()
 
+    // `/login` is loaded with no interaction, so every request it makes must be same-origin.
+    // An upload afterwards is a presigned PUT to the storage host and is *meant* to be
+    // another origin (object-storage.md); it is not on this path, and `tools/check_csp.py`
+    // holds the policy that allows it.
     const foreign = requests.filter((url) => {
       try {
         return new URL(url).origin !== origin

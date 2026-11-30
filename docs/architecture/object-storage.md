@@ -142,6 +142,27 @@ The dashed edge is the only path a client has into storage, and it is a URL, not
 credential. Two consequences follow: the gateway never carries a file, and a client
 cannot reach a key it was not given.
 
+### The console's Content-Security-Policy names that host, and one other thing
+
+A presigned `PUT` is a request from the console's origin to `silo-api.spainip.es`, so the
+console's own policy has to allow it. `connect-src` therefore names exactly two origins:
+
+```
+connect-src 'self' https://silo-api.spainip.es
+```
+
+That is not a hole in "the console talks only to its own origin" — it is what the design
+requires. Without it the browser refuses the request before CORS is consulted, and the form
+reports `Failed to fetch` with nothing naming a policy; that is how it was found, on the
+first upload tried in a browser rather than through `curl`.
+
+A literal host rather than `https:` or `*`, because a wildcard would let any injected script
+send a session anywhere — the failure the directive exists to prevent. `tools/check_csp.py`
+fails the build if the directive widens, if a second foreign origin appears, or if the host
+stops matching `services.geodata.storage.signingEndpoint` in the environment's values. Silo
+already answers the preflight for that origin and exposes `Etag` (its `cors_allow_origin` is
+`*`, server-wide, shared with the other tenants), so nothing is needed on the bucket.
+
 `imports` and `logs` share a bucket because they share a lifecycle, not because
 they share an owner. The first path segment names the owning service, which is what
 makes that legible: a key is attributable to one service by looking at it.
