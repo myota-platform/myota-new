@@ -198,6 +198,63 @@ sops --decrypt deploy/myota/secrets/s3-credentials.myota-test.sops.yaml \
 
 Repeat with `myota-prod` / namespace `myota`.
 
+### If the age key is not to hand
+
+`sops --decrypt` needs the private key at the recipient in `deploy/.sops.yaml`, which lives
+on the operator's machine rather than in the repository. When the credential is available
+from elsewhere — the `mcli` alias `provision_silo.py` created, or the Silo console — the
+Secret can be created directly. It is the same two values, and the chart reads them by
+these exact keys:
+
+```sh
+# The values come from the output of provisioning step 2, or from:
+#   python3 -c "import json;a=json.load(open('/root/.mcli/config.json'))['aliases']['myota-silo'];print(a['accessKey']);print(a['secretKey'])"
+kubectl -n myota-test create secret generic s3-credentials \
+  --from-literal=access-key="$MYOTA_TEST_S3_ACCESS_KEY" \
+  --from-literal=secret-key="$MYOTA_TEST_S3_SECRET"
+
+# The service reads its environment once, at container start.
+kubectl -n myota-test rollout restart deploy/geodata deploy/geodata-worker
+```
+
+Two traps, both of which produce a `SignatureDoesNotMatch` rather than a message about the
+Secret: `--from-file` keeps a trailing newline if the file has one, and the access key is an
+**id** (twenty characters), not the user's name.
+
+Verify that the service now has it:
+
+```sh
+kubectl -n myota-test logs deploy/geodata | grep '"starting"' | tail -1
+# {"message":"starting", ..., "storage":true}
+```
+
+`"storage":false` alongside a warning naming `s3-credentials` means the Secret is absent or
+missing one of the two keys; the service serves the catalogue and refuses uploads with
+`503` rather than failing to start.
+
+### There is no bucket CORS rule to set
+
+Uploads are `PUT`s from the console's origin (`https://myota-admin-test.ea7klk.es`) to
+`silo-api.spainip.es`, so the question arises every time someone reads the chart. This Silo
+answers it server-wide: `api cors_allow_origin` is `*`, which reflects the request's origin
+and exposes `Etag` — the header the multipart completion needs. Verified on the deployed
+server:
+
+```sh
+curl -s -o /dev/null -D - -X OPTIONS \
+  'https://silo-api.spainip.es/myota-test-imports/imports/x/source' \
+  -H 'Origin: https://myota-admin-test.ea7klk.es' \
+  -H 'Access-Control-Request-Method: PUT'
+# HTTP/2 204
+# access-control-allow-origin: https://myota-admin-test.ea7klk.es
+# access-control-allow-methods: PUT
+```
+
+Do **not** add a per-bucket rule to "fix" this: `cors_allow_origin` is one setting for the
+whole server, shared with `bminfo` and `spainip-loki`, and narrowing it to Myota's origins
+would break their browser clients. Tightening it is a decision for the Silo tenant as a
+whole, not for this repository.
+
 The **configuration** — endpoint, signing endpoint, region, bucket names — is not a
 secret and lives in a ConfigMap instead:
 
