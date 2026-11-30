@@ -106,12 +106,41 @@ built, which means a label change does not propagate.
 
 ## Two names for one namespace
 
-The Fleet workspace and the production environment are both called `myota`. Production does not
-exist yet; when it does, its workloads, its Helm release secrets and this workspace's GitRepos
-will share one namespace. Accepted, with the consequences written down in
+The Fleet workspace and the production environment are both called `myota`. Its workloads, its
+Helm release secrets and this workspace's GitRepos share one namespace. Accepted, with the
+consequences written down in
 [ADR-0010](../../docs/decisions/0010-workspace-and-production-share-a-name.md). The operational
 rule that follows from it: **never delete the namespace `myota`** — that is production and the
 deploy intent in one command.
+
+### What exists in production today, and what does not
+
+The namespace is the workspace (created with `bootstrap.yaml`), so it predates the first
+production deployment. What has been done to prepare it:
+
+| Step | State |
+| --- | --- |
+| Namespace `myota`, labelled `fleet.spainip.es/workspace: myota` | done |
+| `FleetWorkspace` and `BundleNamespaceMapping` (the bootstrap's other two objects) | done |
+| `s3-credentials` Secret, keyed `access-key` / `secret-key` | **applied** (`kubectl -n myota get secret s3-credentials`) |
+| The `myota-prod` Silo user and its `myota-prod-only` policy | done at provisioning; the credential the Secret holds is a key created for it |
+| Buckets `myota-prod-{imports,content,records}` | done at provisioning |
+| `deploy/fleet/myota/fleet.yaml` and `values.yaml` — the bundle | **not written** |
+| The first `helm install` of the chart (databases, poolers, migration Job) | **not done** |
+| Hostnames, DNS records and the Traefik certificate | **not decided** |
+
+The Git file `deploy/myota/secrets/s3-credentials.myota-prod.sops.yaml` holds the *same*
+credential the cluster Secret holds: both were encrypted from one value when the key was
+created, so `sops --decrypt … | kubectl apply -f -` reproduces what is running rather than
+restoring something older. The test file was re-encrypted from that environment's live Secret
+for the same reason. **One key per environment** — rotate by creating a key, applying it, and
+re-encrypting the file, never by adding a second key beside the first.
+
+The remaining steps for a first deployment, in order, are in
+[deploy/myota/README.md](../myota/README.md) § *Applying it*, with the namespace step already
+done. Before the bundle is written, three decisions are missing and none of them is technical:
+the production hostnames, whether production shares this cluster permanently (ADR-0010's
+"revisit" case), and who holds the age key that decrypts these files.
 
 ## Secrets
 

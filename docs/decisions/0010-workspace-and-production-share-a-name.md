@@ -21,6 +21,11 @@ can survive.
 
 ## Decision
 
+> **Amended 2026-11-30:** production is no longer hypothetical. The namespace now holds the
+> `s3-credentials` Secret and is ready for the first release
+> (`deploy/fleet/README.md` § *What exists in production today*), which makes the rule below
+> operational rather than anticipatory. The decision itself is unchanged.
+
 **Keep the collision** — `AGENTS.md` rule 8 and `deploy/fleet/README.md` document that the
 workspace namespace also holds production workloads. This is the third option recorded in
 issue #31, taken verbatim:
