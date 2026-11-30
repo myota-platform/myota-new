@@ -859,3 +859,335 @@ async fn the_administrator_list_of_drafts_is_cursored() {
     assert_eq!(second["items"].as_array().expect("items").len(), 1);
     assert!(second["nextCursor"].is_null());
 }
+
+// ── the CRUD gaps, and the contract's "only a draft is editable" ───────────────
+
+#[tokio::test]
+async fn an_active_programme_cannot_be_renamed() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "frozen-active").await;
+    let slug = unique_slug("frozen-active");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    // A draft is editable.
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}"),
+            Some(json!({ "name": "Summits on the Air (draft name)" })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["name"], "Summits on the Air (draft name)");
+
+    // Published, and then frozen — the contract says "only a `draft` is editable", and an
+    // award already issued cites the programme as it was.
+    operator.freshen(&harness).await;
+    harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/publish"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}"),
+            Some(json!({ "name": "Renamed after it went live" })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Only a draft"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_draft_can_be_corrected_until_it_is_submitted() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "draft-fix").await;
+    let slug = unique_slug("draft-fix");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    let (status, _, draft) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+            Some(json!({ "rules": { "duplicateWindowDays": 1 } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id = draft["id"].as_str().expect("a draft id").to_string();
+
+    // Correct it while it is still a draft: this is the typo case, and without it the only
+    // answer is to abandon the draft.
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}"),
+            Some(json!({ "rules": { "duplicateWindowDays": 2 } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rules"]["duplicateWindowDays"], 2);
+    assert_eq!(
+        body["version"], draft["version"],
+        "a correction must not consume a version number"
+    );
+
+    // Submitted: frozen, because the approval has to refer to the rules that were approved.
+    harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/submit"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}"),
+            Some(json!({ "rules": { "duplicateWindowDays": 9 } })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+#[tokio::test]
+async fn a_content_draft_can_be_corrected_but_a_published_one_cannot() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "content-fix").await;
+    let slug = unique_slug("content-fix");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    let (status, _, content) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/content"),
+            Some(json!({ "kind": "rules", "locale": "en", "bodyMarkdown": "A typoo." })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{content}");
+    let content_id = content["id"].as_str().expect("an id").to_string();
+
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}/content/{content_id}"),
+            Some(json!({ "bodyMarkdown": "A typo, fixed." })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["bodyMarkdown"], "A typo, fixed.");
+
+    harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/content/{content_id}/publish"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+
+    let (status, _, body) = harness
+        .send(
+            "PATCH",
+            &format!("/v1/admin/programmes/{programme_id}/content/{content_id}"),
+            Some(json!({ "bodyMarkdown": "Changed after publication." })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+#[tokio::test]
+async fn the_published_version_history_is_listed_newest_first() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "version-history").await;
+    let slug = unique_slug("versions");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    // Publish two versions.
+    for window in [1, 3] {
+        let (status, _, draft) = harness
+            .send(
+                "POST",
+                &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+                Some(json!({ "rules": { "duplicateWindowDays": window } })),
+                &[("cookie", operator.cookie.clone())],
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{draft}");
+        let draft_id = draft["id"].as_str().expect("an id").to_string();
+        for action in ["submit", "approve"] {
+            harness
+                .send(
+                    "POST",
+                    &format!(
+                        "/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/{action}"
+                    ),
+                    None,
+                    &[("cookie", operator.cookie.clone())],
+                )
+                .await;
+        }
+        operator.freshen(&harness).await;
+        let (status, _, body) = harness
+            .send(
+                "POST",
+                &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/publish"),
+                None,
+                &[("cookie", operator.cookie.clone())],
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+
+    let (status, _, body) = harness
+        .send(
+            "GET",
+            &format!("/v1/admin/programmes/{programme_id}/policy-versions"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2, "{body}");
+    assert_eq!(items[0]["version"], 2, "newest first");
+    assert_eq!(items[0]["rules"]["duplicateWindowDays"], 3);
+    assert_eq!(items[1]["version"], 1);
+}
+
+/// The anonymous answer may be cached by a shared proxy; an administrator's must not be,
+/// because it can contain drafts.
+#[tokio::test]
+async fn only_the_anonymous_programme_list_is_publicly_cacheable() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "cache-header").await;
+    let slug = unique_slug("cache");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+
+    let (_, headers, _) = harness
+        .send("GET", "/v1/programmes?limit=5", None, &[])
+        .await;
+    assert_eq!(
+        headers
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("public, max-age=60"),
+        "an anonymous list should be cacheable"
+    );
+
+    let (_, headers, _) = harness
+        .send(
+            "GET",
+            "/v1/programmes?limit=5&status=draft",
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(
+        headers
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store"),
+        "a draft catalogue must never be cached publicly"
+    );
+}
+
+/// A list whose cursor skips rows is not a list. Rows inserted between pages must not shift
+/// the ones already read.
+#[tokio::test]
+async fn the_programme_list_is_stable_under_inserts() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "stable-list").await;
+
+    // Four programmes, published so they sort predictably above the drafts.
+    let mut slugs = Vec::new();
+    for index in 0..4 {
+        let slug = unique_slug(&format!("stable{index}"));
+        let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+        assert_eq!(status, StatusCode::CREATED, "{programme}");
+        slugs.push(slug);
+    }
+
+    let (status, _, first) = harness
+        .send(
+            "GET",
+            "/v1/programmes?limit=2&status=draft",
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let first_slugs: Vec<String> = first["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["slug"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(first_slugs.len(), 2);
+    let cursor = first["nextCursor"].as_str().expect("a cursor").to_string();
+
+    // The insert that used to shift everything.
+    let intruder = unique_slug("stable-intruder");
+    create_programme(&harness, &operator.cookie, &intruder).await;
+
+    let (status, _, second) = harness
+        .send(
+            "GET",
+            &format!("/v1/programmes?limit=2&status=draft&cursor={cursor}"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    for item in second["items"].as_array().expect("items") {
+        let slug = item["slug"].as_str().unwrap_or_default();
+        assert!(
+            !first_slugs.iter().any(|seen| seen == slug),
+            "{slug} appeared on two pages"
+        );
+        assert_ne!(
+            slug, intruder,
+            "the row inserted mid-pagination slipped into page two"
+        );
+    }
+}

@@ -697,15 +697,22 @@ async fn reactivate(
     }
 
     // A closed account came from `pending` or `active`, and the schema keeps no memory of
-    // which. Reopening to `active` is the useful answer: an account being reopened has an
-    // address somebody is using, and asking them to re-verify would be a second decision
-    // nobody asked for.
+    // which — so the *address* decides. An account whose address was never confirmed goes
+    // back to `pending`: reopening it straight to `active` would hand out a working account
+    // with an address nobody has proved they can read, which is the one thing registration
+    // exists to prevent. A confirmed account goes back to `active`.
+    let reopened_status = if account.email_verified {
+        "active"
+    } else {
+        "pending"
+    };
     sqlx::query(
         "UPDATE account
-            SET status = 'active', closed_at = NULL, closure_reason = NULL, updated_at = now()
+            SET status = $2, closed_at = NULL, closure_reason = NULL, updated_at = now()
           WHERE id = $1",
     )
     .bind(account_id)
+    .bind(reopened_status)
     .execute(&state.pool)
     .await
     .map_err(internal)?;
@@ -714,7 +721,10 @@ async fn reactivate(
         &state.pool,
         Some(account_id),
         event::PARTICIPANT_REOPENED,
-        serde_json::json!({ "actorId": principal.account_id }),
+        serde_json::json!({
+            "actorId": principal.account_id,
+            "restoredStatus": reopened_status,
+        }),
     )
     .await;
 

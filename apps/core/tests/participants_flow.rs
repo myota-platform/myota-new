@@ -878,3 +878,68 @@ async fn admin_secret(harness: &Harness, account_id: Uuid) -> String {
     let sealed = secretbox::open(&harness.config.mfa_key, &reference).expect("opening the seed");
     String::from_utf8(sealed).expect("utf-8")
 }
+
+/// Reopening a closed account must not skip verification.
+///
+/// A closed account came from `pending` or `active` and the schema keeps no memory of which,
+/// so the address decides. Reopening an unverified account straight to `active` would hand
+/// out a working account whose address nobody has proved they can read — the one thing
+/// registration exists to prevent.
+#[tokio::test]
+async fn reopening_a_closed_account_returns_it_to_the_state_its_address_earns() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let (admin_id, cookie) = admin(&harness, "reopen-state").await;
+    let secret = admin_secret(&harness, admin_id).await;
+
+    // One verified account and one that never confirmed its address.
+    let verified_email = format!("reopen-verified-{}@example.org", Uuid::new_v4());
+    let verified = harness.participant(&verified_email).await;
+
+    let unverified_email = format!("reopen-unverified-{}@example.org", Uuid::new_v4());
+    let unverified = harness.participant(&unverified_email).await;
+    sqlx::query("UPDATE account SET email_verified = false, status = 'pending' WHERE id = $1")
+        .bind(unverified)
+        .execute(&harness.pool)
+        .await
+        .expect("marking the address unconfirmed");
+
+    for account in [verified, unverified] {
+        harness
+            .make_fresh(&cookie, "an-administrator-passphrase", &secret)
+            .await;
+        let (status, _, body) = harness
+            .send(
+                "POST",
+                &format!("/v1/admin/identity/participants/{account}/deactivate"),
+                Some(json!({ "reason": "Closing to test the reopen." })),
+                &[("cookie", cookie.clone())],
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["status"], "closed");
+
+        harness
+            .make_fresh(&cookie, "an-administrator-passphrase", &secret)
+            .await;
+        let (status, _, body) = harness
+            .send(
+                "POST",
+                &format!("/v1/admin/identity/participants/{account}/reactivate"),
+                None,
+                &[("cookie", cookie.clone())],
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let expected = if account == verified {
+            "active"
+        } else {
+            "pending"
+        };
+        assert_eq!(
+            body["status"], expected,
+            "the reopened account has the wrong status: {body}"
+        );
+    }
+}

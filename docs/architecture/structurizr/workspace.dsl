@@ -236,13 +236,24 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
         // A programme becomes live. The event is the only way the services that accept
         // submissions learn the programme's categories.
-        dynamic myota "ProgrammePublish" "An administrator publishes a programme and its policy." {
+        // A programme's rules pass through a draft, a review and a publication. The draft is
+        // editable only while it is still a draft: a submitted or approved draft is what a
+        // reviewer signed off on, and a published version is what an award was evaluated
+        // under. Correcting either means a new draft, which is why the console can also
+        // correct a draft and read the version history it is replacing.
+        dynamic myota "ProgrammePublish" "An administrator drafts, corrects and publishes a programme's rules." {
+            administrator -> adminWeb "Corrects a draft's rules"
+            adminWeb -> gateway "PATCH /v1/admin/programmes/{id}/policy-drafts/{draftId}"
+            gateway -> core "Checks programmes.manage and freshness"
+            core -> coreDb "Rewrites rules while status=draft; a submitted draft refuses the write"
             administrator -> adminWeb "Publishes the programme"
             adminWeb -> gateway "POST /v1/admin/programmes/{id}/publish"
             gateway -> core "Checks programmes.manage and freshness"
             core -> coreDb "Sets status=active, writes the outbox event in the same transaction"
             geodata -> core "Pulls core.programme.published.v1 on its next cycle"
             activity -> core "Pulls core.programme.published.v1 on its next cycle"
+            adminWeb -> gateway "GET /v1/admin/programmes/{id}/policy-versions"
+            gateway -> core "Serves the immutable history, newest first"
         }
 
         // An administrator signs in. The password buys a challenge; only a second

@@ -76,8 +76,20 @@ pub(crate) fn routes() -> Router<AppState> {
             post(publish_content),
         )
         .route(
+            "/v1/admin/programmes/{programme_id}/policy-versions",
+            get(list_policy_versions),
+        )
+        .route(
             "/v1/admin/programmes/{programme_id}/policy-drafts",
             get(list_policy_drafts).post(create_policy_draft),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}",
+            axum::routing::patch(update_policy_draft),
+        )
+        .route(
+            "/v1/admin/programmes/{programme_id}/content/{content_id}",
+            axum::routing::patch(update_content),
         )
         .route(
             "/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/submit",
@@ -265,6 +277,13 @@ struct CreateContent {
     body_markdown: String,
 }
 
+/// `PATCH /v1/admin/programmes/{id}/content/{contentId}`
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContentUpdate {
+    body_markdown: String,
+}
+
 /// `POST /v1/admin/programmes/{id}/policy-drafts`
 #[derive(Debug, Deserialize)]
 struct CreatePolicyDraft {
@@ -298,6 +317,40 @@ fn valid_category_code(code: &str) -> bool {
         && code
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A cursor is `<RFC 3339 timestamp>:<uuid>`: the sort key of the last row on a page.
+///
+/// Not a row number. `row_number()` is recomputed on every query, so a row inserted between
+/// two pages shifts every later number and the reader skips or repeats rows. A key comparison
+/// is stable: `(sort_at, id) < (cursor_at, cursor_id)` names a position in an ordering that
+/// does not move when something is inserted above it.
+///
+/// The uuid breaks ties, because two programmes can share a `published_at` and two drafts
+/// certainly share a creation millisecond.
+fn encode_cursor(sort_at: DateTime<Utc>, id: Uuid) -> String {
+    format!(
+        "{}:{}",
+        sort_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        id
+    )
+}
+
+/// Parses a cursor, returning `None` for anything that is not one.
+///
+/// A malformed or stale cursor is ignored rather than refused: a shared link that has
+/// outlived its meaning should show the first page, not an error.
+fn decode_cursor(cursor: Option<&str>) -> Option<(DateTime<Utc>, Uuid)> {
+    // `rsplit_once`, not `split_once`: an RFC 3339 timestamp contains colons of its own
+    // (`09:12:34`), so splitting on the first one leaves a fragment that does not parse and
+    // the filter is silently dropped — which is exactly the failure this code exists to
+    // prevent. A uuid contains none, so the last colon is unambiguous.
+    let (timestamp, id) = cursor?.rsplit_once(':')?;
+    let sort_at = DateTime::parse_from_rfc3339(timestamp)
+        .ok()?
+        .with_timezone(&Utc);
+    let id = Uuid::parse_str(id).ok()?;
+    Some((sort_at, id))
 }
 
 /// Validates an entity-type set, returning the failure as a sentence a caller can act on.
@@ -457,10 +510,17 @@ async fn update_programme(
     require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
 
     let current = load_programme(&state.pool, programme_id).await?;
-    if current.status == "archived" {
+    // "Only a `draft` is editable" — the contract's words. An **active** programme's name and
+    // default category are frozen too, not just an archived one: an award already issued cites
+    // the programme as it was, and renaming it would reinterpret that certificate. The first
+    // version of this handler refused only `archived`, which let a live programme be renamed.
+    if current.status != "draft" {
         return Err(Problem::new(
             ProblemType::Conflict,
-            "An archived programme cannot be edited. Its activations cite the programme as it was.",
+            format!(
+                "Only a draft programme is editable; this one is {}. An active programme's name and categories are frozen because awards already issued cite them.",
+                current.status
+            ),
         ));
     }
 
@@ -741,6 +801,62 @@ async fn create_content(
         .into_response())
 }
 
+/// `PATCH /v1/admin/programmes/{programmeId}/content/{contentId}`
+///
+/// Corrects a **draft** document. A published one is what participants are reading;
+/// correcting it means publishing a new draft, which supersedes it — the same rule that keeps
+/// a half-written rules page from ever becoming the public one.
+async fn update_content(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((programme_id, content_id)): Path<(Uuid, Uuid)>,
+    body: Result<Json<ContentUpdate>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let Json(payload) = body.map_err(body_problem)?;
+    if payload.body_markdown.len() > 200_000 {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "bodyMarkdown is longer than 200000 characters.",
+        ));
+    }
+
+    let (status,): (String,) =
+        sqlx::query_as("SELECT status FROM programme_content WHERE id = $1 AND programme_id = $2")
+            .bind(content_id)
+            .bind(programme_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| {
+                Problem::new(
+                    ProblemType::NotFound,
+                    "No content with that id on that programme.",
+                )
+            })?;
+
+    if status != "draft" {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "A published document cannot be edited; publish a new draft to supersede it.",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE programme_content SET body_markdown = $2, updated_at = now() WHERE id = $1",
+    )
+    .bind(content_id)
+    .bind(&payload.body_markdown)
+    .execute(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    Ok(Json(load_content(&state.pool, content_id).await?).into_response())
+}
+
 /// `POST /v1/admin/programmes/{programmeId}/content/{contentId}/publish`
 ///
 /// Publishing supersedes the previous live document of the same kind and locale, because
@@ -810,10 +926,10 @@ async fn list_policy_drafts(
     require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
 
     let limit = query.limit.unwrap_or(25).clamp(1, 100);
-    let before = query
-        .cursor
-        .as_deref()
-        .and_then(|value| value.parse::<i64>().ok());
+    let (cursor_at, cursor_id) = match decode_cursor(query.cursor.as_deref()) {
+        Some((created_at, id)) => (Some(created_at), Some(id)),
+        None => (None, None),
+    };
 
     let rows = sqlx::query_as::<
         _,
@@ -826,21 +942,18 @@ async fn list_policy_drafts(
             Option<DateTime<Utc>>,
             Option<DateTime<Utc>>,
             serde_json::Value,
-            i64,
         ),
     >(
-        "SELECT id, version, status, reviewer_id, created_at, decided_at, published_at, rules, seq
-           FROM (
-                 SELECT d.*, row_number() OVER (ORDER BY created_at DESC, id) AS seq
-                   FROM programme_policy_draft d
-                  WHERE d.programme_id = $1
-                ) ranked
-          WHERE ($2::bigint IS NULL OR seq > $2)
-          ORDER BY seq
-          LIMIT $3",
+        "SELECT id, version, status, reviewer_id, created_at, decided_at, published_at, rules
+           FROM programme_policy_draft
+          WHERE programme_id = $1
+            AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+          ORDER BY created_at DESC, id DESC
+          LIMIT $4",
     )
     .bind(programme_id)
-    .bind(before)
+    .bind(cursor_at)
+    .bind(cursor_id)
     .bind(limit + 1)
     .fetch_all(&state.pool)
     .await
@@ -848,8 +961,9 @@ async fn list_policy_drafts(
 
     let mut items: Vec<PolicyDraftView> = rows
         .iter()
+        .take(limit as usize)
         .map(
-            |(id, version, status, reviewer_id, created_at, decided_at, published_at, rules, _)| {
+            |(id, version, status, reviewer_id, created_at, decided_at, published_at, rules)| {
                 PolicyDraftView {
                     id: *id,
                     version: *version,
@@ -863,13 +977,14 @@ async fn list_policy_drafts(
             },
         )
         .collect();
-
-    let next_cursor = if items.len() as i64 > limit {
-        items.truncate(limit as usize);
-        rows.get(limit as usize - 1).map(|row| row.8.to_string())
-    } else {
-        None
-    };
+    let next_cursor = (rows.len() as i64 > limit)
+        .then(|| {
+            items
+                .last()
+                .map(|draft| encode_cursor(draft.created_at, draft.id))
+        })
+        .flatten();
+    items.truncate(limit as usize);
 
     Ok(Json(PolicyDraftPage { items, next_cursor }).into_response())
 }
@@ -927,6 +1042,116 @@ async fn create_policy_draft(
         Json(load_draft(&state.pool, programme_id, draft_id).await?),
     )
         .into_response())
+}
+
+/// `PATCH /v1/admin/programmes/{programmeId}/policy-drafts/{draftId}`
+///
+/// Corrects a draft's rules **while it is still a draft**. Once submitted it is under
+/// review, and an approval has to refer to the rules that were approved; editing them
+/// afterwards would make the review meaningless.
+async fn update_policy_draft(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path((programme_id, draft_id)): Path<(Uuid, Uuid)>,
+    body: Result<Json<CreatePolicyDraft>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+
+    let Json(payload) = body.map_err(body_problem)?;
+    if !payload.rules.is_object() {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            "rules must be a JSON object.",
+        ));
+    }
+
+    let draft = load_draft(&state.pool, programme_id, draft_id).await?;
+    if draft.published_at.is_some() {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            "A published draft cannot be edited; publish a new draft to supersede its version.",
+        ));
+    }
+    if draft.status != "draft" {
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            format!(
+                "Only a draft can be edited; this one is {}. A submitted draft is under review, and an approval has to refer to the rules that were approved.",
+                draft.status
+            ),
+        ));
+    }
+
+    sqlx::query("UPDATE programme_policy_draft SET rules = $2, updated_at = now() WHERE id = $1")
+        .bind(draft_id)
+        .bind(&payload.rules)
+        .execute(&state.pool)
+        .await
+        .map_err(internal)?;
+
+    Ok(Json(load_draft(&state.pool, programme_id, draft_id).await?).into_response())
+}
+
+/// `GET /v1/admin/programmes/{programmeId}/policy-versions`
+///
+/// The published history, newest first. There is no write here: versions are created by
+/// publishing a draft, and immutable afterwards.
+async fn list_policy_versions(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+    Query(query): Query<PageQuery>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+    let _ = load_programme(&state.pool, programme_id).await?;
+
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let (cursor_at, cursor_id) = match decode_cursor(query.cursor.as_deref()) {
+        Some((published_at, id)) => (Some(published_at), Some(id)),
+        None => (None, None),
+    };
+
+    let rows = sqlx::query_as::<_, (Uuid, i32, DateTime<Utc>, serde_json::Value)>(
+        "SELECT id, version, published_at, rules
+           FROM programme_policy_version
+          WHERE programme_id = $1
+            AND ($2::timestamptz IS NULL OR (published_at, id) < ($2::timestamptz, $3::uuid))
+          ORDER BY published_at DESC, id DESC
+          LIMIT $4",
+    )
+    .bind(programme_id)
+    .bind(cursor_at)
+    .bind(cursor_id)
+    .bind(limit + 1)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    let mut items: Vec<PolicyVersionView> = rows
+        .iter()
+        .take(limit as usize)
+        .map(|(id, version, published_at, rules)| PolicyVersionView {
+            id: *id,
+            programme_id,
+            version: *version,
+            published_at: *published_at,
+            rules: rules.clone(),
+        })
+        .collect();
+    let next_cursor = (rows.len() as i64 > limit)
+        .then(|| {
+            items
+                .last()
+                .map(|version| encode_cursor(version.published_at, version.id))
+        })
+        .flatten();
+    items.truncate(limit as usize);
+
+    Ok(Json(serde_json::json!({ "items": items, "nextCursor": next_cursor })).into_response())
 }
 
 /// `POST …/policy-drafts/{draftId}/submit`
@@ -1195,10 +1420,10 @@ async fn list_public_programmes(
     let administrator = is_programme_administrator(&state, &headers, peer.0 .0.as_ref()).await;
 
     let limit = query.limit.unwrap_or(25).clamp(1, 100);
-    let after = query
-        .cursor
-        .as_deref()
-        .and_then(|value| value.parse::<i64>().ok());
+    let (cursor_at, cursor_id) = match decode_cursor(query.cursor.as_deref()) {
+        Some((sort_at, id)) => (Some(sort_at), Some(id)),
+        None => (None, None),
+    };
     let status = if administrator {
         query
             .status
@@ -1209,26 +1434,53 @@ async fn list_public_programmes(
         Some("active".to_string())
     };
 
-    let rows = sqlx::query_as::<_, (Uuid, String, String, String, Option<String>, Option<DateTime<Utc>>, Option<DateTime<Utc>>, i64)>(
-        "SELECT id, slug, name, status, default_entity_type, published_at, archived_at, seq
-           FROM (
-                 SELECT p.*, row_number() OVER (ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.slug) AS seq
-                   FROM programme p
-                  WHERE ($1::text IS NULL OR p.status = $1)
-                ) ranked
-          WHERE ($2::bigint IS NULL OR seq > $2)
-          ORDER BY seq
-          LIMIT $3",
+    let rows = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<DateTime<Utc>>,
+            Option<DateTime<Utc>>,
+            DateTime<Utc>,
+        ),
+    >(
+        "SELECT id, slug, name, status, default_entity_type, published_at, archived_at,
+                COALESCE(published_at, created_at) AS sort_at
+           FROM programme
+          WHERE ($1::text IS NULL OR status = $1)
+            AND ($2::timestamptz IS NULL
+                 OR (COALESCE(published_at, created_at), id) < ($2::timestamptz, $3::uuid))
+          ORDER BY COALESCE(published_at, created_at) DESC, id DESC
+          LIMIT $4",
     )
     .bind(&status)
-    .bind(after)
+    .bind(cursor_at)
+    .bind(cursor_id)
     .bind(limit + 1)
     .fetch_all(&state.pool)
     .await
     .map_err(internal)?;
 
-    let mut items = Vec::with_capacity(rows.len());
-    for (id, slug, name, status, default_entity_type, published_at, archived_at, _) in rows {
+    // One row past the page is the pagination signal. Its key becomes the cursor; a page that
+    // came back short has no next page, and a cursor pointing at nothing would earn the reader
+    // an empty page and a second round trip.
+    let has_next_page = rows.len() as i64 > limit;
+    let mut items = Vec::with_capacity(rows.len().min(limit as usize + 1));
+    let mut next_cursor = None;
+    for (
+        index,
+        (id, slug, name, status, default_entity_type, published_at, archived_at, sort_at),
+    ) in rows.into_iter().enumerate()
+    {
+        if index as i64 == limit {
+            break;
+        }
+        if has_next_page && index as i64 == limit - 1 {
+            next_cursor = Some(encode_cursor(sort_at, id));
+        }
         items.push(ProgrammeView {
             id,
             slug,
@@ -1241,20 +1493,21 @@ async fn list_public_programmes(
         });
     }
 
-    let next_cursor = if items.len() as i64 > limit {
-        items.truncate(limit as usize);
-        // The cursor is the row number of the last returned item; `items` no longer holds
-        // it after truncation, so it is read from the page size.
-        Some((after.unwrap_or(0) + limit).to_string())
-    } else {
-        None
-    };
-
     let mut response = Json(ProgrammePage { items, next_cursor }).into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("public, max-age=60"),
-    );
+    // **Only the anonymous answer is cacheable.** An administrator's request may return
+    // drafts and archived programmes, and `public` on that response lets a shared cache hand a
+    // draft catalogue to the next caller. The first version set this header unconditionally.
+    if !administrator {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("public, max-age=60"),
+        );
+    } else {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
     Ok(response)
 }
 
@@ -1658,6 +1911,36 @@ mod tests {
         with_policy.geometry_policy = Some(serde_json::json!({ "allowed": ["Blob"] }));
         let error = validate_entity_types(&[with_policy]).expect_err("refused");
         assert!(error.contains("Blob"), "{error}");
+    }
+
+    #[test]
+    fn a_cursor_round_trips_through_its_own_encoding() {
+        // The regression this exists for: an RFC 3339 timestamp contains colons, so a cursor
+        // split on the *first* one did not parse and the filter was silently dropped —
+        // pagination restarted from the top on every page after the first.
+        let sort_at = DateTime::parse_from_rfc3339("2026-11-30T09:12:34.567890Z")
+            .expect("a timestamp")
+            .with_timezone(&Utc);
+        let id = Uuid::new_v4();
+
+        let cursor = encode_cursor(sort_at, id);
+        assert!(cursor.contains(':'), "the separator is a colon: {cursor}");
+        assert_eq!(decode_cursor(Some(&cursor)), Some((sort_at, id)));
+    }
+
+    #[test]
+    fn a_cursor_that_is_not_one_is_ignored_rather_than_refused() {
+        // A stale or hand-edited link should show the first page, not an error.
+        for nonsense in [
+            "",
+            "not-a-cursor",
+            "2026-11-30T09:12:34Z",
+            "x:y",
+            "2026-11-30T09:12:34Z:not-a-uuid",
+        ] {
+            assert_eq!(decode_cursor(Some(nonsense)), None, "{nonsense:?}");
+        }
+        assert_eq!(decode_cursor(None), None);
     }
 
     #[test]

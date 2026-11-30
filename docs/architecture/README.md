@@ -97,6 +97,45 @@ logic copied into each. Here that plumbing exists once *per language* — in
 Two copies rather than twelve, with a shared conformance suite holding the
 behaviour together; see [ADR-0002](../decisions/0002-language-per-service.md).
 
+## A programme's rules
+
+A programme's rules are drafted, corrected, reviewed and published — and only the
+draft is editable. The constraint is the point: a reviewer approves specific rules,
+and an award is evaluated under a specific published version, so editing either
+afterwards would make the approval or the award refer to something that was never
+approved or evaluated. A mistake is fixed by superseding, never by rewriting.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Admin as Administrator
+    participant Console as admin-web
+    participant API as gateway
+    participant Core as core
+    participant DB as myota_core
+    participant Geo as geodata
+    participant Act as activity
+
+    Admin->>Console: Corrects a draft's rules
+    Console->>API: PATCH /v1/admin/programmes/{id}/policy-drafts/{draftId}
+    API->>Core: programmes.manage + fresh session
+    Core->>DB: UPDATE rules WHERE status = 'draft'
+    Note over Core,DB: A submitted or approved draft refuses the write:<br/>the approval referred to the rules as they were.
+    Admin->>Console: Publishes the programme
+    Console->>API: POST /v1/admin/programmes/{id}/publish
+    Core->>DB: status = active + outbox event, one transaction
+    Core-->>Geo: geodata pulls core.programme.published.v1
+    Core-->>Act: activity pulls core.programme.published.v1
+    Admin->>Console: Reviews what changed
+    Console->>API: GET /v1/admin/programmes/{id}/policy-versions
+    API->>Core: newest first
+    Core->>DB: SELECT ... ORDER BY (published_at, id) DESC
+```
+
+Published versions are immutable — a trigger raises on `UPDATE` and `DELETE` — and
+the public read serves only the current one. The sequence above is the Mermaid
+projection of the `ProgrammePublish` dynamic view; the model is authoritative.
+
 ## The three databases are the service boundaries
 
 This is the central simplification. The previous design had four domain services

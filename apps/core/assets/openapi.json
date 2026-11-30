@@ -2492,6 +2492,102 @@
         }
       }
     },
+    "/v1/admin/programmes/{programmeId}/content/{contentId}": {
+      "patch": {
+        "operationId": "core.adminProgrammes.updateContent",
+        "summary": "Correct a content draft",
+        "description": "Only a `draft` is editable. A published document is what participants are reading; correcting it means publishing a new draft, which supersedes it — the same rule that keeps a half-written rules page from ever being the public rules page.",
+        "tags": [
+          "programmes"
+        ],
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "programmeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "contentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "../shared/components.yaml#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgrammeContentUpdate"
+              },
+              "example": {
+                "bodyMarkdown": "# Rules\\n\\nOne QSO per summit per day, 00:00–23:59 UTC…"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The corrected draft.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgrammeContent"
+                },
+                "example": {
+                  "id": "6b2d8f41-3a9c-4e57-b0d8-5c1e7a3f9b62",
+                  "kind": "rules",
+                  "locale": "en",
+                  "status": "draft",
+                  "publishedAt": null,
+                  "bodyMarkdown": "# Rules\\n\\nOne QSO per summit per day, 00:00–23:59 UTC…"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemUnauthorized"
+          },
+          "403": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemForbidden"
+          },
+          "404": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemNotFound"
+          },
+          "409": {
+            "description": "The document is published; publish a new draft to supersede it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "../shared/components.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/admin/programmes/{programmeId}/content/{contentId}/publish": {
       "post": {
         "operationId": "core.adminProgrammes.publishContent",
@@ -2559,6 +2655,95 @@
           },
           "409": {
             "$ref": "../shared/components.yaml#/components/responses/ProblemConflict"
+          }
+        }
+      }
+    },
+    "/v1/admin/programmes/{programmeId}/policy-versions": {
+      "get": {
+        "operationId": "core.adminProgrammes.listPolicyVersions",
+        "summary": "Every published policy version",
+        "description": "Newest first. A console needs the history to answer \"which rules was this award\nevaluated under\", and the public read serves only the current one. There is no\nwrite here: versions are created by publishing a draft, and they are immutable\nafterwards.\n",
+        "tags": [
+          "programmes"
+        ],
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "programmeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "../shared/components.yaml#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "../shared/components.yaml#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of published versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PolicyVersion"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "4e1c7a90-2f3b-4d68-9b5a-8c6d0e2f7a13",
+                      "programmeId": "9a4f2c68-5d1b-4e70-8a3f-6c2d9b1e5a47",
+                      "version": 3,
+                      "publishedAt": "2026-11-27T12:10:00Z",
+                      "rules": {
+                        "minDistanceM": 100,
+                        "activationWindowDays": 30
+                      }
+                    }
+                  ],
+                  "nextCursor": null
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemUnauthorized"
+          },
+          "403": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemForbidden"
+          },
+          "404": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemNotFound"
           }
         }
       }
@@ -2703,6 +2888,104 @@
           },
           "409": {
             "$ref": "../shared/components.yaml#/components/responses/ProblemConflict"
+          }
+        }
+      }
+    },
+    "/v1/admin/programmes/{programmeId}/policy-drafts/{draftId}": {
+      "patch": {
+        "operationId": "core.adminProgrammes.updatePolicyDraft",
+        "summary": "Correct a draft's rules",
+        "description": "Only a `draft` can be edited. Once it is submitted it is under review, and a\nreviewer's approval must refer to the rules that were approved — editing them\nafterwards would make the review meaningless. A rejected draft is history; a new\ndraft supersedes it.\n\nThis exists because the alternative is worse: without it, a typo in the JSON means\nabandoning the draft and creating another, and the version numbers accumulate\nentries that say nothing.\n",
+        "tags": [
+          "programmes"
+        ],
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "programmeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "draftId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "../shared/components.yaml#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyDraftCreate"
+              },
+              "example": {
+                "rules": {
+                  "minDistanceM": 100,
+                  "activationWindowDays": 30
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The corrected draft.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyDraft"
+                },
+                "example": {
+                  "id": "1d7f3b52-8c04-4a91-b6e2-3f5a9c0d7e18",
+                  "version": 4,
+                  "status": "draft",
+                  "reviewerId": null,
+                  "createdAt": "2026-11-27T11:58:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemUnauthorized"
+          },
+          "403": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemForbidden"
+          },
+          "404": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemNotFound"
+          },
+          "409": {
+            "description": "The draft is no longer editable — it is submitted, approved, rejected or published. A new draft supersedes it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "../shared/components.yaml#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -6520,6 +6803,18 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ProgrammeContentUpdate": {
+        "type": "object",
+        "required": [
+          "bodyMarkdown"
+        ],
+        "properties": {
+          "bodyMarkdown": {
+            "type": "string",
+            "maxLength": 200000
           }
         }
       },
