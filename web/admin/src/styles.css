@@ -309,14 +309,13 @@ textarea {
   outline-offset: 3px;
 }
 
-/* A fingertip is bigger than 16 px: the hit area grows through a transparent overlay rather
-   than by making the mark larger. */
-.pin-wrap::after {
-  content: '';
-  position: absolute;
-  inset: -12px;
-  border-radius: 50%;
-  pointer-events: auto;
+/* The target is the Leaflet marker wrapper — a 40 px box whose bottom centre is the
+   coordinate — with the pin painted at the bottom of it. A `::after` overlay on the wrapper was
+   the first attempt and it sat above the button in paint order, swallowing every click. */
+.pin-wrap {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
 }
 
 .leaflet-container {

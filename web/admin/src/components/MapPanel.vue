@@ -116,8 +116,10 @@ function draw() {
       html: `<button type="button" class="leaflet-pin ${stateClass(candidate.state)}" data-candidate="${escapeAttribute(
         candidate.id,
       )}" aria-label="${escapeAttribute(label)}"></button>`,
-      iconSize: [17, 17],
-      iconAnchor: [8.5, 17],
+      // 40 px, not 16: the mark sits at the centre of a fingertip-sized target, and the anchor
+      // is the pin's tip — the coordinate — rather than the middle of the mark.
+      iconSize: [40, 40],
+      iconAnchor: [20, 40],
     })
 
     const existing = markers.get(candidate.id)
@@ -127,7 +129,9 @@ function draw() {
       continue
     }
     const marker = L.marker(position, { icon, keyboard: false, title: candidate.name ?? '' }).addTo(map)
-    marker.getElement()?.querySelector('button')?.addEventListener('click', (event) => {
+    // The listener is on the wrapper, which is the 40 px target — a click on its empty area
+    // selects too, and Enter on the focused button bubbles here.
+    marker.getElement()?.addEventListener('click', (event) => {
       event.preventDefault()
       emit('select', candidate.id)
     })

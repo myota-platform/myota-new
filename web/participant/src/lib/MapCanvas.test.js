@@ -33,6 +33,10 @@ vi.mock('leaflet', () => {
     divIcon: (options) => options,
     marker: (_position, options) => {
       const element = document.createElement('div')
+      // Real Leaflet puts the `divIcon`'s `className` on the wrapper and drops the html inside
+      // it. The fake does the same, because the component's click listener is attached to this
+      // element and the test has to be able to find it as `.pin-wrap`.
+      element.className = options.icon.className
       element.innerHTML = options.icon.html
       const marker = {
         setLatLng: vi.fn(),
@@ -122,9 +126,26 @@ describe('the participant map canvas', () => {
     const onselect = vi.fn()
     const view = await render({ places: PLACES, onselect })
 
-    view.target.querySelector('[data-place="p2"]').dispatchEvent(new Event('click'))
+    // `click()` dispatches a bubbling event, which is what a real click does: the listener is on
+    // the marker wrapper, and a click on the button must reach it. A test that dispatched a
+    // non-bubbling event on the button would pass against a listener that no longer exists —
+    // which is exactly the bug this replaced: an overlay swallowed the click and the pin looked
+    // pressable and did nothing.
+    view.target.querySelector('[data-place="p2"]').click()
     expect(onselect).toHaveBeenCalledTimes(1)
     expect(onselect.mock.calls[0][0].id).toBe('p2')
+    view.stop()
+  })
+
+  it('selects when the wrapper is clicked, not only the mark', async () => {
+    // The wrapper is the 40 px target; a fingertip landing beside the 17 px pin must still pick
+    // the place.
+    fake.created.markers.length = 0
+    const onselect = vi.fn()
+    const view = await render({ places: PLACES, onselect })
+
+    view.target.querySelector('.pin-wrap').click()
+    expect(onselect).toHaveBeenCalledTimes(1)
     view.stop()
   })
 

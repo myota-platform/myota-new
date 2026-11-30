@@ -117,6 +117,15 @@ describe('the review map', () => {
     expect(wrapper.emitted('select')).toEqual([['c2']])
   })
 
+  it('emits when the marker wrapper is clicked, not only the mark', async () => {
+    // The wrapper is the 40 px target. The first version of this grew the target with a
+    // `::after` overlay that sat above the button and swallowed every click; a test that only
+    // clicked the button would not have noticed, so this one clicks the wrapper.
+    const wrapper = mount(MapPanel, { props: { candidates: CANDIDATES } })
+    await wrapper.findAll('.pin-wrap')[1].trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['c2']])
+  })
+
   it('draws a line only for an unresolved match with both ends', () => {
     const wrapper = mount(MapPanel, {
       props: {

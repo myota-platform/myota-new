@@ -104,8 +104,11 @@
         html: `<button type="button" class="leaflet-pin ${state}" data-place="${escapeAttribute(
           place.id,
         )}" aria-label="${escapeAttribute(label)}"></button>`,
-        iconSize: [17, 17],
-        iconAnchor: [8.5, 17],
+        // 40 px, not 17: the mark is a fingertip-sized target's centre, and Leaflet positions
+        // the wrapper by these numbers. The pin is painted at the bottom of the box, so
+        // `iconAnchor` names the tip — the coordinate — rather than the middle of the mark.
+        iconSize: [40, 40],
+        iconAnchor: [20, 40],
       })
 
       const existing = markers.get(place.id)
@@ -116,12 +119,14 @@
       }
       const marker = L.marker([lat, lon], { icon, keyboard: false, title: place.name }).addTo(map)
       const element = marker.getElement()
-      const button = element?.querySelector('button')
-      button?.addEventListener('click', (event) => {
+      // The listener is on the wrapper, not the button: the wrapper is the 40 px target, and a
+      // click on its empty area must select the place too. Enter on the focused button fires a
+      // click that bubbles here, so one handler serves a mouse and a keyboard.
+      element?.addEventListener('click', (event) => {
         event.preventDefault()
         onselect?.(place)
       })
-      button?.addEventListener('keydown', (event) => {
+      element?.querySelector('button')?.addEventListener('keydown', (event) => {
         // Arrow keys belong to the pins, not the map: Leaflet's keyboard handler would pan the
         // viewport while somebody is tabbing between places.
         if (event.key.startsWith('Arrow')) event.stopPropagation()
