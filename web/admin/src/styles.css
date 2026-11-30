@@ -63,6 +63,11 @@ textarea:focus-visible,
   border-radius: 999px;
   font-size: 12px;
   font-weight: 650;
+  /* A badge inside a flex row was being shrunk to a circle: `flex-shrink` defaults to 1,
+     and "warn" is narrower than the space its padding claims. A label that is a pill in
+     one place and a blob in another is the sort of thing only a screenshot finds. */
+  flex: none;
+  white-space: nowrap;
 }
 .badge-active {
   background: var(--sage-soft);
