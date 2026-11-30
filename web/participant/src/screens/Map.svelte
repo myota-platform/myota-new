@@ -95,6 +95,12 @@
   <button class="map-fit btn-soft btn-line" type="button" onclick={() => canvas?.fitAll()}>
     Show every place
   </button>
+  <!-- The pins carry two states and the screen has to say which is which: an ochre pin is a
+       place whose record is being questioned, and a colour with no legend is decoration. -->
+  <div class="map-legend">
+    <span><i class="d eligible" aria-hidden="true"></i>Eligible</span>
+    <span><i class="d review" aria-hidden="true"></i>Under review</span>
+  </div>
   <p class="map-status tiny" role="status" aria-live="polite">
     {#if loading}
       Reading places in this viewport…
@@ -199,6 +205,42 @@
     padding: 6px 11px;
     box-shadow: var(--sh-1);
     color: var(--ink-2);
+  }
+
+  /* Above the status chip, same corner, so the two read as one block of map chrome. */
+  .map-legend {
+    position: absolute;
+    left: 14px;
+    bottom: 52px;
+    z-index: 500;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    background: rgba(255, 253, 249, 0.94);
+    border-radius: var(--r-ctl);
+    padding: 8px 12px;
+    box-shadow: var(--sh-1);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .map-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+  }
+  .map-legend .d {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  /* The same two colours the pins use; a legend that does not match is worse than none. */
+  .map-legend .d.eligible {
+    background: var(--sage);
+  }
+  .map-legend .d.review {
+    background: var(--ochre);
   }
 
   /* The sheet is the design system's card promoted to a real dialog, so focus is trapped and

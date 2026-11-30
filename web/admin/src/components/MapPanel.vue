@@ -184,11 +184,11 @@ defineExpose({ fitAll })
   <div class="map-frame">
     <div ref="container" class="map" aria-label="Map of the run's candidates"></div>
     <button class="btn btn-ghost map-fit" type="button" @click="fitAll">Fit to run</button>
-    <div class="map-legend" aria-hidden="true">
-      <span><i class="d pin-valid"></i>Valid</span>
-      <span><i class="d pin-duplicate"></i>Possible duplicate</span>
-      <span><i class="d pin-invalid"></i>Invalid</span>
-      <span><i class="d pin-promoted"></i>Promoted</span>
+    <div class="map-legend">
+      <span><i class="d pin-valid" aria-hidden="true"></i>Valid</span>
+      <span><i class="d pin-duplicate" aria-hidden="true"></i>Possible duplicate</span>
+      <span><i class="d pin-invalid" aria-hidden="true"></i>Invalid</span>
+      <span><i class="d pin-promoted" aria-hidden="true"></i>Promoted</span>
     </div>
   </div>
 </template>
@@ -244,6 +244,23 @@ defineExpose({ fitAll })
   height: 9px;
   border-radius: 50%;
   display: inline-block;
+}
+
+/* The swatches carry the pin colours. The rules live here rather than in the shared
+   stylesheet because the pin rules there are scoped to `.leaflet-pin` — a swatch is not a pin,
+   and the first version of this legend rendered four invisible dots for exactly that reason
+   (the smoke counted the legend text and saw it, while the colours were absent). */
+.map-legend .d.pin-valid {
+  background: var(--sage);
+}
+.map-legend .d.pin-duplicate {
+  background: var(--ochre);
+}
+.map-legend .d.pin-invalid {
+  background: var(--clay);
+}
+.map-legend .d.pin-promoted {
+  background: #7d9ab3;
 }
 
 @media (max-width: 760px) {
