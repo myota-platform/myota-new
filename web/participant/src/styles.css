@@ -114,9 +114,16 @@ textarea:focus-visible,
   margin-left: auto;
 }
 
-/* A long address is a real value, not a label. Without this it runs past the card's edge on
-   a phone, where a 60-character address is wider than the screen. */
-.row-item > span:last-child {
+/* A list of label/value pairs. A grid rather than a flex row because a 60-character address
+   has no natural width a phone can give it: as a flex item it painted over the label beside
+   it, and squeezing the label to make room broke "Takes part as" across two lines. */
+.facts .row-item {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+.facts .row-item > span:last-child {
   overflow-wrap: anywhere;
   text-align: right;
 }

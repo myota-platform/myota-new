@@ -177,7 +177,7 @@
     <section class="card">
       <div class="card-head"><h2>Your details</h2></div>
       <div class="card-body">
-        <div class="rows">
+        <div class="rows facts">
           <div class="row-item">
             <span class="grow muted">Name</span>
             <span>{session.displayName ?? '—'}</span>
