@@ -614,11 +614,15 @@ async fn a_grant_publishes_the_role_changed_event_with_the_open_sessions() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
+    // By subject, not "the newest event of this type": these tests share one database and
+    // run in parallel, so another test's role change can land between this one's write and
+    // this read.
     let payload: Value = sqlx::query_scalar(
         "SELECT payload FROM ops.outbox_event
-          WHERE type = 'core.role.changed.v1'
+          WHERE type = 'core.role.changed.v1' AND subject = $1
           ORDER BY seq DESC LIMIT 1",
     )
+    .bind(format!("account:{}", target.account_id))
     .fetch_one(&harness.pool)
     .await
     .expect("the outbox row");

@@ -243,10 +243,16 @@ async fn archiving_publishes_the_event_and_hides_the_programme_from_participants
     assert_eq!(status, StatusCode::OK, "{published}");
     assert_eq!(published["status"], "active");
 
+    // By subject, not "the newest event of this type": these tests share one database and
+    // run in parallel, so another test's programme is very capable of being published
+    // between this one's publish and this read. That is not a product failure, and a test
+    // that fails for it is a test people learn to re-run.
     let payload: Value = sqlx::query_scalar(
-        "SELECT payload FROM ops.outbox_event WHERE type = 'core.programme.published.v1'
+        "SELECT payload FROM ops.outbox_event
+          WHERE type = 'core.programme.published.v1' AND subject = $1
           ORDER BY seq DESC LIMIT 1",
     )
+    .bind(format!("programme:{programme_id}"))
     .fetch_one(&harness.pool)
     .await
     .expect("the published event");
@@ -282,9 +288,11 @@ async fn archiving_publishes_the_event_and_hides_the_programme_from_participants
     assert_eq!(archived["status"], "archived");
 
     let payload: Value = sqlx::query_scalar(
-        "SELECT payload FROM ops.outbox_event WHERE type = 'core.programme.archived.v1'
+        "SELECT payload FROM ops.outbox_event
+          WHERE type = 'core.programme.archived.v1' AND subject = $1
           ORDER BY seq DESC LIMIT 1",
     )
+    .bind(format!("programme:{programme_id}"))
     .fetch_one(&harness.pool)
     .await
     .expect("the archived event");

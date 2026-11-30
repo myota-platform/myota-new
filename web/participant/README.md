@@ -18,8 +18,9 @@ arrive from an email.
 
 | Screen | Route | State |
 | --- | --- | --- |
-| Discover | `/` | front door when signed out; catalogue arrives with P4 |
-| Map | `/map` | routed, arrives with P3 and P4 |
+| Discover | `/` | front door when signed out; the catalogue with debounced search when signed in |
+| Map | `/map` | viewport of pins, keyboard pannable, with a detail sheet |
+| Place | `/place/{id}` | one place: geometry summary, categories, publication |
 | Activate | `/activate` | routed, session required, arrives with P5 |
 | Awards | `/awards` | routed, arrives with P6 |
 | Account | `/account` | complete: profile, sessions, address change, sign-out |
@@ -31,9 +32,15 @@ arrive from an email.
 | Confirm an address | `/verify` | complete |
 | Address change | `/email/confirm`, `/email/revert` | complete |
 
-The three "arrives with" screens use one component (`src/lib/ComingUp.svelte`) that names the
-chunk and the issue. When the chunk lands, that component and its three callers are deleted
-in the same change.
+The two "arrives with" screens (Activate, Awards) use one component
+(`src/lib/ComingUp.svelte`) that names the chunk and the issue. When the chunk lands, that
+component and its callers are deleted in the same change.
+
+The map is deliberately not a tile renderer: `src/geo.js` is an equirectangular projection
+with latitude compressed by the cosine of the mid-latitude, and `GET /v1/entities?bbox=…` is
+the data. Pins outside the viewport are not drawn rather than clamped to the edge, because a
+pin on the edge claims something false. A place whose record is under review is drawn in
+ochre and never hidden.
 
 ## The three rules the client follows
 

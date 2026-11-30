@@ -575,10 +575,14 @@ async fn closing_an_account_revokes_its_sessions_and_publishes_the_event() {
     let _ = session_token;
 
     // The event carries the reason, which is what a consumer detaching its copies needs.
+    // By subject: these tests share a database and run in parallel, and "the newest closed
+    // account" is very capable of being somebody else's.
     let payload: Value = sqlx::query_scalar(
-        "SELECT payload FROM ops.outbox_event WHERE type = 'core.account.closed.v1'
+        "SELECT payload FROM ops.outbox_event
+          WHERE type = 'core.account.closed.v1' AND subject = $1
           ORDER BY seq DESC LIMIT 1",
     )
+    .bind(format!("account:{account}"))
     .fetch_one(&harness.pool)
     .await
     .expect("the closed event");
@@ -766,10 +770,14 @@ async fn resending_a_verification_queues_it_and_stores_no_token_in_the_clear() {
         "the token is stored as a SHA-256, not as itself"
     );
 
+    // By subject, so a notification queued by another test running in parallel cannot be
+    // mistaken for this account's.
     let event_type: String = sqlx::query_scalar(
-        "SELECT type FROM ops.outbox_event WHERE type = 'core.notification.requested.v1'
+        "SELECT type FROM ops.outbox_event
+          WHERE type = 'core.notification.requested.v1' AND subject = $1
           ORDER BY seq DESC LIMIT 1",
     )
+    .bind(format!("account:{account}"))
     .fetch_one(&harness.pool)
     .await
     .expect("the notification event");
