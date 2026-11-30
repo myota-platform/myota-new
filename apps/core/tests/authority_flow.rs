@@ -144,6 +144,71 @@ async fn authorize_answers_a_scope_question_from_the_database() {
 }
 
 #[tokio::test]
+async fn the_callsign_question_answers_about_verified_callsigns_only() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let token = service_token(&harness).await;
+
+    let email = Harness::email("callsign-question");
+    let account_id = harness.account_without_role(&email, "a-passphrase").await;
+    harness.add_callsign(account_id, "EA7KLK", "VERIFIED").await;
+    harness.add_callsign(account_id, "EA7OLD", "RETIRED").await;
+    harness
+        .add_callsign(account_id, "EA7NEW", "UNVERIFIED")
+        .await;
+
+    let ask = |account: Uuid, callsign: &str| {
+        let harness = &harness;
+        let token = token.clone();
+        let callsign = callsign.to_string();
+        async move {
+            harness
+                .send(
+                    "POST",
+                    "/internal/callsigns/verify",
+                    Some(json!({ "accountId": account, "callsign": callsign })),
+                    &[bearer(&token)],
+                )
+                .await
+        }
+    };
+
+    // Verified, and asked in whatever case the operator typed.
+    let (status, _, body) = ask(account_id, "ea7klk").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["verified"], true, "{body}");
+
+    // Retired and unverified both answer no: one is no longer theirs, the other never was.
+    for refused in ["EA7OLD", "EA7NEW", "DL1ABC"] {
+        let (status, _, body) = ask(account_id, refused).await;
+        assert_eq!(status, StatusCode::OK, "{refused}: {body}");
+        assert_eq!(body["verified"], false, "{refused}: {body}");
+    }
+
+    // An empty answer for an account that does not exist, rather than a 404: the endpoint
+    // must not become a way to find out which accounts exist.
+    let (status, _, body) = ask(Uuid::new_v4(), "EA7KLK").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["verified"], false, "{body}");
+
+    // And it is a service route: a participant token is not enough.
+    let participant = harness
+        .participant(&Harness::email("callsign-participant"))
+        .await;
+    let (status, _, _) = harness
+        .send(
+            "POST",
+            "/internal/callsigns/verify",
+            Some(json!({ "accountId": account_id, "callsign": "EA7KLK" })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let _ = participant;
+}
+
+#[tokio::test]
 async fn an_unknown_account_is_a_refusal_with_a_reason() {
     let Some(harness) = Harness::new().await else {
         return;

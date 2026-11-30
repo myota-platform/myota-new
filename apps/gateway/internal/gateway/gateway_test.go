@@ -19,8 +19,8 @@ import (
 	"github.com/myota-platform/myota-new/apps/gateway/internal/config"
 	"github.com/myota-platform/myota-new/apps/gateway/internal/playground"
 	"github.com/myota-platform/myota-new/apps/gateway/internal/problem"
-	"github.com/myota-platform/myota-new/apps/gateway/internal/session"
 	"github.com/myota-platform/myota-new/apps/gateway/internal/upstream"
+	"github.com/myota-platform/myota-new/libs/session"
 )
 
 const testIssuer = "myota-core"

@@ -74,6 +74,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0014](0014-programme-rules-are-a-catalogue.md) | Programme rules are composed from a catalogue, not free-form JSON | accepted |
 | [0015](0015-mail-is-queued-and-has-two-transports.md) | Mail is queued, delivered by a worker, with an `smtp` and a test-only `maildrop` transport | accepted |
 | [0016](0016-geodata-reads-the-public-catalogue.md) | `geodata` reads `core`'s public catalogue over HTTP, cached five minutes | accepted |
+| [0017](0017-attribution-is-a-callsign-fact.md) | An activation is attributed through a callsign fact, not a scope decision | accepted |
 
 ## Open items
 
@@ -102,6 +103,7 @@ the rule should link back. The mapping:
 | 0014 | §20 Programme rules are composed from a catalogue |
 | 0015 | §11 Email flows are security-critical |
 | 0016 | §2 Microservices · the public catalogue is read, not projected |
+| 0017 | §2 Microservices · attribution is checked, not assumed |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

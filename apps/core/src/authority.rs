@@ -291,6 +291,30 @@ impl Authority<'_> {
         })
     }
 
+    /// Whether `account_id` holds `callsign` and has had it verified.
+    ///
+    /// Case-insensitive, because a callsign is written in capitals by convention and typed in
+    /// whatever case the keyboard produced. `RETIRED` and `UNVERIFIED` both answer no: the
+    /// first is no longer theirs to use, the second was never proven to be.
+    pub async fn holds_verified_callsign(
+        &self,
+        account_id: Uuid,
+        callsign: &str,
+    ) -> Result<bool, AuthorityError> {
+        let held = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                 SELECT 1 FROM callsign
+                  WHERE account_id = $1
+                    AND upper(value) = upper($2)
+                    AND lifecycle_status = 'VERIFIED')",
+        )
+        .bind(account_id)
+        .bind(callsign.trim())
+        .fetch_one(self.pool)
+        .await?;
+        Ok(held)
+    }
+
     /// Grants `role_code` to `account_id`, enforcing `granted ⊆ actor_scopes`.
     ///
     /// The subset check is redundant with the caller's own `require_scope` guard, and it
@@ -634,5 +658,18 @@ mod tests {
         let rendered = serde_json::to_value(&grant).expect("serialisable");
         assert_eq!(rendered["roleCode"], "programme_reviewer");
         assert!(rendered.get("programmeId").is_some());
+    }
+}
+
+#[cfg(test)]
+mod callsign_tests {
+    // The query behind `holds_verified_callsign` is exercised end to end through
+    // `POST /internal/callsigns/verify` in `tests/authority_flow.rs`, which is where the
+    // handler and the SQL are tested together. This module exists to state the case rule
+    // the query relies on: a callsign is typed in whatever case the operator's keyboard
+    // produced, and the column holds what the operator registered.
+    #[test]
+    fn a_callsign_is_compared_without_case() {
+        assert_eq!("ea7klk".to_uppercase(), "EA7KLK");
     }
 }

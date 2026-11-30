@@ -5,9 +5,10 @@
 # Same shape as the gateway's image — static Go binary, distroless runtime — because the
 # build is the same and a second pattern would be a second thing to get wrong.
 #
-# P5 replaces the scaffold binary with the real service. The image does not change shape
-# when it does: the binary is still `activity`, it still listens on 8080, and the
-# Deployment that P5 adds points at this package by digest.
+# The module replaces two libraries by path (`libs/ops` for the outbox, `libs/session` for the
+# token verifier), so their sources are copied into the layout the `replace` directives name.
+# Copying the whole repository would put every service's source in this build's context and
+# cache; copying three directories keeps a change to `geodata` from rebuilding `activity`.
 
 FROM golang:1.24-alpine AS build
 
@@ -17,11 +18,15 @@ ENV CGO_ENABLED=0 \
     GOOS=linux \
     GOFLAGS=-mod=readonly
 
-# `go.*` rather than `go.mod go.sum`: a service with no dependencies has no go.sum,
-# and a COPY of a file that does not exist fails the build.
-COPY apps/activity/go.* ./
-RUN --mount=type=cache,target=/go/pkg/mod \
-    go mod download
+COPY apps/activity/go.mod apps/activity/go.sum ./apps/activity/
+COPY libs/ops/go/go.mod libs/ops/go/go.sum ./libs/ops/go/
+COPY libs/ops/go/*.go ./libs/ops/go/
+COPY libs/ops/go/sql ./libs/ops/go/sql
+COPY libs/session/go/go.mod libs/session/go/go.sum ./libs/session/go/
+COPY libs/session/go/*.go ./libs/session/go/
+
+WORKDIR /src/apps/activity
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY apps/activity/ ./
 

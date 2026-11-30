@@ -240,6 +240,34 @@ services:
       resources:
         requests: {cpu: 250m, memory: 512Mi}
         limits: {memory: 1536Mi}
+  activity:
+    enabled: false
+    replicas: 2
+    port: 8080
+    logLevel: info
+    # Activations, contacts and the facts awards are computed from. `entity_id` and
+    # `account_id` are opaque uuids: `geodata` and `core` own those rows, and no foreign key
+    # crosses the database boundary (ADR-0001).
+    database:
+      host: ""
+      port: 6432
+      name: myota_activity
+      user: myota
+      secretName: myota-activity-db-credentials
+      secretKey: app-password
+    # The catalogue, asked once at activation start for the name and elevation the log
+    # captures. A different Service from `core`, so a different address.
+    geodataUrl: http://geodata:8080
+    coreUrl: http://core:8080
+    # The same `clients.json` core holds; this service reads its own entry from it. Its
+    # callsign question is a service-token call, so it needs one.
+    serviceClientsSecretName: myota-core-service-clients
+    # The shortest key-set lifetime the gateway uses. `activity` verifies participant
+    # tokens itself, from the same JWKS.
+    jwksTTLSeconds: 60
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 192Mi}
   gateway:
     enabled: false
     replicas: 2

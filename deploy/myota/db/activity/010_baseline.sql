@@ -258,3 +258,22 @@ CREATE TABLE IF NOT EXISTS leaderboard_entry (
 );
 
 CREATE INDEX IF NOT EXISTS leaderboard_entry_account ON leaderboard_entry (snapshot_id, account_id);
+
+-- ───────────────────────────────────────────────────────────────────────────────
+-- Additive changes
+-- ───────────────────────────────────────────────────────────────────────────────
+--
+-- At the end of the file, for the reason `myota_geo`'s baseline states: a column added to a
+-- `CREATE TABLE IF NOT EXISTS` never reaches a database that already has the table, so the
+-- migration Job applies these statements instead.
+
+-- P5: the client's own identity for a QSO, so a retried insert is a no-op rather than a
+-- duplicate contact. It is the identifier the logging screen generated, not a server id:
+-- the retry that matters is the one where the first request succeeded and the response was
+-- lost, and only the client knows the two are the same contact.
+ALTER TABLE qso ADD COLUMN IF NOT EXISTS client_qso_id text;
+
+-- One row per client id per activation. Partial, because a QSO imported from an ADIF file has
+-- no client id — the file is its identity — and many rows may legitimately have none.
+CREATE UNIQUE INDEX IF NOT EXISTS qso_client_id
+    ON qso (activation_id, client_qso_id) WHERE client_qso_id IS NOT NULL;

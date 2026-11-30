@@ -6107,6 +6107,76 @@
         }
       }
     },
+    "/internal/callsigns/verify": {
+      "post": {
+        "operationId": "core.internal.verifyCallsign",
+        "summary": "Ask whether an account holds a verified callsign",
+        "description": "A **fact**, not a decision. `activity` attributes an activation to a callsign, and\nonly `core` knows which callsigns an account has had verified.\n\nIt is not part of `/internal/authorize`: that endpoint answers \"may this account do\nthis\", and a participant holds no roles for it to answer with — an activation is\nauthorised by owning it, not by holding a scope.\n\n`200` in every answered case. `verified: false` covers \"no such callsign\",\n\"somebody else's\", \"retired\" and \"never verified\" alike: a caller that could tell\nthose apart could use this endpoint to discover which callsigns exist.\n",
+        "tags": [
+          "core-internal"
+        ],
+        "x-internal": true,
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "x-idempotency": "not-applicable",
+        "x-idempotency-reason": "A read of current state; POST carries a structured body.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallsignQuestion"
+              },
+              "example": {
+                "accountId": "0f7d2b19-4c6e-4a83-b5d2-9e1c7a3f6b48",
+                "callsign": "EA7KLK"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer. A refusal to confirm is `verified: false`, not an error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "verified"
+                  ],
+                  "properties": {
+                    "verified": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "examples": {
+                  "verified": {
+                    "value": {
+                      "verified": true
+                    }
+                  },
+                  "notVerified": {
+                    "value": {
+                      "verified": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemBadRequest"
+          },
+          "401": {
+            "$ref": "../shared/components.yaml#/components/responses/ProblemUnauthorized"
+          }
+        }
+      }
+    },
     "/internal/token": {
       "post": {
         "operationId": "core.internal.serviceToken",
@@ -6276,6 +6346,25 @@
               "account_not_found"
             ],
             "description": "Present only when `allowed` is false."
+          }
+        }
+      },
+      "CallsignQuestion": {
+        "type": "object",
+        "required": [
+          "accountId",
+          "callsign"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "callsign": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 20,
+            "description": "Compared without case; must be `VERIFIED` and not `RETIRED`."
           }
         }
       },

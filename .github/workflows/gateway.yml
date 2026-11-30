@@ -11,6 +11,7 @@ on:
       - 'tools/gen_gateway_*.py'
       - 'libs/ops/go/**'
       - 'libs/limits/go/**'
+      - 'libs/session/go/**'
       - '.github/workflows/gateway.yml'
       - '.github/workflows/_service-go.yml'
   pull_request:
@@ -20,6 +21,7 @@ on:
       - 'tools/gen_gateway_*.py'
       - 'libs/ops/go/**'
       - 'libs/limits/go/**'
+      - 'libs/session/go/**'
       - '.github/workflows/gateway.yml'
       - '.github/workflows/_service-go.yml'
 

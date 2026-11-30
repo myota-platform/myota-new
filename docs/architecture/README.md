@@ -336,6 +336,38 @@ runs and serves status.
 
 See [geodata-imports.md](geodata-imports.md).
 
+## Activations: what a log records, and what it refuses to
+
+`activity` owns `myota_activity`: activations, contacts, and the facts awards are computed
+from. It is the only domain service written in Go (ADR-0002), and the only one that verifies
+participant tokens itself — the gateway is not in the path of an internal call, and a service
+that trusts a proxy's header is one deployment mistake from accepting anything.
+
+```
+POST /v1/activations                    start, capturing the place as it is now
+POST /v1/activations/{id}/qsos          log one contact, idempotent on clientQsoId
+POST /v1/activations/{id}/close         end it, publish activity.activation.closed.v1
+GET  /v1/activations/{id}               the activation and its log
+GET  /v1/activations?status=active      the caller's own, newest first
+```
+
+Three rules carry the weight.
+
+- **An activation is attributed or it is not written.** The callsign must be the caller's and
+  verified; `core` answers that (ADR-0017). A refusal, an unreachable `core`, or a missing
+  service credential all refuse the start.
+- **The place is captured at start.** `entity_name` and `entity_elevation_m` are copied from
+  the catalogue, so renaming a park in 2027 does not rewrite a 2026 log.
+- **A retried contact is one contact.** The logging screen generates a `clientQsoId`, and the
+  insert is `ON CONFLICT (activation_id, client_qso_id) WHERE client_qso_id IS NOT NULL DO
+  NOTHING` — the retry that matters is the one where the first request succeeded and the
+  response was lost. Counts and points are recomputed from the rows, never incremented.
+
+Points are a **baseline table** in `apps/activity/internal/points`: band weight × mode weight,
+readable in one file. A programme's composed rules (ADR-0014) are what an award will actually
+be evaluated against, and that is P6's job; until then a contact made is a contact scored, and
+an unknown band or mode scores one rather than zero.
+
 ## The public catalogue: reads, and tiles without a tile server
 
 Participants and anonymous visitors read the published catalogue through `geodata`:

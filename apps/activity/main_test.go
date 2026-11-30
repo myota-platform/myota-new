@@ -1,21 +1,18 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
-func TestDescribe(t *testing.T) {
-	cases := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"no arguments", nil, "activity: scaffold only; behaviour arrives in chunk P5"},
-		{"version flag", []string{"--version"}, "activity (scaffold)"},
-		{"unrelated argument", []string{"--verbose"}, "activity: scaffold only; behaviour arrives in chunk P5"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := describe(c.args); got != c.want {
-				t.Errorf("describe(%q) = %q, want %q", c.args, got, c.want)
+// The scaffold's one behaviour — a status line — is gone; what replaces it is a real service.
+// What is still worth pinning is that `--version` answers without reading configuration, so a
+// container can be asked what it is without being given what it needs to run.
+func TestVersionIsAnsweredWithoutConfiguration(t *testing.T) {
+	for _, flag := range []string{"--version", "version"} {
+		t.Run(flag, func(t *testing.T) {
+			if err := runWith([]string{flag}); !errors.Is(err, errVersion) {
+				t.Fatalf("runWith(%q) = %v, want errVersion", flag, err)
 			}
 		})
 	}

@@ -102,6 +102,11 @@ most important rule in this repository.
   holds *for the same programme*, and no actor can revoke their own last administrator
   role. Both rules live in `apps/core/src/authority.rs` and are evaluated at write time.
 
+- **Attribution is checked, not assumed.** An activation is written only after `core` says the
+  caller holds the callsign, verified (`POST /internal/callsigns/verify`). That endpoint is a
+  *fact*, not a decision: participants hold no roles, so `/internal/authorize` cannot answer
+  for them ([ADR-0017](docs/decisions/0017-attribution-is-a-callsign-fact.md)). A refusal, an
+  unreachable `core`, or a missing service credential all refuse the start.
 - **The public catalogue is read, not projected.** Where `geodata` needs a name `core` owns —
   a programme slug, a category code — it reads `core`'s *public* endpoint and caches the
   answer for five minutes ([ADR-0016](docs/decisions/0016-geodata-reads-the-public-catalogue.md)).

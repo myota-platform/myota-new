@@ -1,4 +1,9 @@
-// Package session verifies the access tokens the gateway forwards.
+// Package session verifies the access tokens `core` issues.
+//
+// Shared by the gateway and by every service that accepts a caller's own token: a second
+// copy of a JWT verifier is how two components come to disagree about what a valid token is,
+// and the disagreement would be silent until somebody's admin session worked on one route
+// and not another.
 //
 // Two audiences, one identity store (`myota_core`), no shared session. The token
 // carries the audience in its `aud` claim, and the gateway's only authorisation

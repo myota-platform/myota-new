@@ -63,6 +63,14 @@ services:
       # in-cluster address produces a URL whose signature no browser can satisfy.
       signingEndpoint: https://silo-api.spainip.es
       bucketImports: myota-test-imports
+  activity:
+    enabled: true
+    database:
+      host: myota-activity-pgbouncer
+    # The catalogue, for the name and elevation an activation captures, and `core`, for the
+    # callsign question and the token exchange.
+    geodataUrl: http://geodata:8080
+    coreUrl: http://core:8080
   gateway:
     enabled: true
 

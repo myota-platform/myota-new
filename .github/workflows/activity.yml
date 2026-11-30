@@ -9,6 +9,7 @@ on:
       - 'contracts/**'
       - 'libs/ops/go/**'
       - 'libs/limits/go/**'
+      - 'libs/session/go/**'
       - 'deploy/myota/db/activity/**'
       - '.github/workflows/activity.yml'
       - '.github/workflows/_service-go.yml'
@@ -18,6 +19,7 @@ on:
       - 'contracts/**'
       - 'libs/ops/go/**'
       - 'libs/limits/go/**'
+      - 'libs/session/go/**'
       - 'deploy/myota/db/activity/**'
       - '.github/workflows/activity.yml'
       - '.github/workflows/_service-go.yml'
@@ -37,3 +39,55 @@ jobs:
       image: myota-new-activity
       path: apps/activity
       publish: ${{ github.ref == 'refs/heads/main' }}
+
+  # The activation flow against a real PostgreSQL.
+  #
+  # Not part of the reusable verify job, for the same reason `core`'s sign-in flow is not:
+  # `_service-go.yml` is shared and should not grow a database because one service needs
+  # one. This job applies the committed baselines to a throwaway database and drives the
+  # three acceptance criteria — a replayed QSO is one row, a second close is a 409, another
+  # participant's activation is a 404.
+  #
+  # `geodata` and `core` are two small servers on loopback inside the test binary, so the
+  # HTTP shapes this service depends on are exercised rather than mocked.
+  integration:
+    name: activation flow
+    runs-on: ubuntu-24.04
+    env:
+      ACTIVITY_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/myota_activity_test?sslmode=disable
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: apply the committed baselines
+        env:
+          ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+        run: |
+          set -euo pipefail
+          psql "$ADMIN_URL" -c "CREATE DATABASE myota_activity_test"
+          for file in deploy/myota/db/shared/*.sql deploy/myota/db/activity/*.sql; do
+            echo "applying $file"
+            psql -v ON_ERROR_STOP=1 -q "$ACTIVITY_TEST_DATABASE_URL" -f "$file"
+          done
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.24'
+          cache-dependency-path: apps/activity/go.sum
+
+      - name: activation flow
+        working-directory: apps/activity
+        run: go test -count=1 ./...

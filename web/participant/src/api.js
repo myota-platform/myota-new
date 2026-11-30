@@ -246,6 +246,11 @@ export function revertEmailChange(token) {
   return api('/v1/auth/email/change/cancel', { method: 'POST', body: { token }, retry: false })
 }
 
+/** The account's callsigns, for the logging screen to choose from. */
+export function listCallsigns() {
+  return api('/v1/me/callsigns')
+}
+
 /** The account's open sessions, newest first. */
 export function listSessions() {
   return api('/v1/auth/sessions')

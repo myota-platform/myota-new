@@ -18,8 +18,8 @@ import (
 	"github.com/myota-platform/myota-new/apps/gateway/internal/problem"
 	"github.com/myota-platform/myota-new/apps/gateway/internal/requestid"
 	"github.com/myota-platform/myota-new/apps/gateway/internal/routes"
-	"github.com/myota-platform/myota-new/apps/gateway/internal/session"
 	"github.com/myota-platform/myota-new/apps/gateway/internal/upstream"
+	"github.com/myota-platform/myota-new/libs/session"
 )
 
 // ServiceName is used in logs, in /healthz and in metrics. It matches the image and

@@ -5,6 +5,7 @@ go 1.24
 require (
 	github.com/go-chi/chi/v5 v5.2.3
 	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/myota-platform/myota-new/libs/session v0.0.0
 	github.com/prometheus/client_golang v1.23.2
 )
 
@@ -20,3 +21,8 @@ require (
 	golang.org/x/sys v0.35.0 // indirect
 	google.golang.org/protobuf v1.36.8 // indirect
 )
+
+// The token verifier is shared with every service that accepts a caller's own token, so
+// there is one answer to "is this token valid". A second copy in this module is how the
+// gateway and a service come to disagree, silently, about a claim.
+replace github.com/myota-platform/myota-new/libs/session => ../../libs/session/go

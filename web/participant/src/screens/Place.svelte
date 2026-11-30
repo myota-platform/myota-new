@@ -132,13 +132,19 @@
             </p>
           {:else}
             <p class="tx" style="margin:0 0 12px">
-              Starting an activation, logging contacts and having the programme's rules applied
-              as you go arrive with <strong>P5</strong>.
+              Start an activation here and log contacts as they happen. The place's name and
+              elevation are captured now, so a later rename will not rewrite your log.
             </p>
+            <Link
+              href={`/activate?entity=${place.id}&programme=${place.programmeId}`}
+              className="go"
+            >
+              Activate here
+            </Link>
           {/if}
-          <p class="tiny" style="margin:0">
-            Activations, contacts and awards are <strong>activity</strong>'s, and that service
-            does not exist yet — the catalogue is honest about being only half of the story.
+          <p class="tiny" style="margin:14px 0 0">
+            Contacts are scored from band and mode. Awards — what the whole log adds up to —
+            arrive with <strong>P6</strong>.
           </p>
         </div>
       </section>

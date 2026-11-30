@@ -37,6 +37,7 @@ pub(crate) fn routes() -> Router<AppState> {
             delete(revoke_role),
         )
         .route("/internal/authorize", post(authorize))
+        .route("/internal/callsigns/verify", post(verify_callsign))
         .route("/internal/token", post(service_token))
 }
 
@@ -187,6 +188,33 @@ async fn authorize(
         .map_err(authority_problem)?;
 
     Ok(Json(decision).into_response())
+}
+
+/// `POST /internal/callsigns/verify`
+///
+/// A **fact**, not a decision: does this account hold this callsign, verified? It is not part
+/// of `/internal/authorize` because that endpoint answers "may this account do this", and a
+/// participant holds no roles for it to answer with — an activation is authorised by owning
+/// it, not by holding a scope. What `activity` cannot answer alone is whether the callsign on
+/// the activation is the caller's, and that is what this asks.
+///
+/// `200` in both cases. `verified: false` covers "no such callsign", "somebody else's",
+/// "retired" and "never verified", because a caller that could tell those apart could use this
+/// endpoint to find out which callsigns exist.
+async fn verify_callsign(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: Result<Json<CallsignQuestion>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let _caller = service_caller(&state, &headers)?;
+    let Json(body) = body.map_err(body_problem)?;
+
+    let verified = Authority { pool: &state.pool }
+        .holds_verified_callsign(body.account_id, &body.callsign)
+        .await
+        .map_err(authority_problem)?;
+
+    Ok(Json(serde_json::json!({ "verified": verified })).into_response())
 }
 
 /// `POST /internal/token`
@@ -351,6 +379,14 @@ struct AuthorizationBody {
     scope: String,
     programme_id: Option<Uuid>,
     session_id: Option<Uuid>,
+}
+
+/// `{"accountId": "…", "callsign": "EA7KLK"}`
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CallsignQuestion {
+    account_id: Uuid,
+    callsign: String,
 }
 
 /// `{"service": "geodata", "secret": "..."}`
