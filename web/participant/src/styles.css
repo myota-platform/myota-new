@@ -247,7 +247,10 @@ button:disabled {
   color: var(--ink);
 }
 .leaflet-control-attribution {
-  border-radius: var(--r-sm) 0 0 0;
+  /* Inset from the map's rounded corner: the design system clips the map at 28 px, and a
+     control flush to the edge loses its last characters to the curve. */
+  margin: 0 8px 8px 0;
+  border-radius: var(--r-sm);
   font-size: 11px;
   padding: 3px 8px;
 }

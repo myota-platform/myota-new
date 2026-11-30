@@ -339,6 +339,9 @@ textarea {
   color: var(--ink);
 }
 .leaflet-control-attribution {
+  /* Inset from the map's rounded corner, which would otherwise clip the licence text. */
+  margin: 0 8px 8px 0;
+  border-radius: var(--r-sm);
   font-size: 11px;
   padding: 3px 8px;
 }
