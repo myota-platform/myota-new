@@ -22,15 +22,21 @@ pub mod authority;
 pub mod bootstrap;
 pub mod config;
 pub mod db;
+pub mod email;
 pub mod http;
+pub mod mail;
+pub mod notifications;
 pub mod outbox;
 pub mod password;
 pub mod problem;
 pub mod programme_rules;
+pub mod ratelimit;
 pub mod secretbox;
 pub mod session;
 pub mod token;
+pub mod tokens;
 pub mod totp;
+pub mod worker;
 
 /// The service name, used in logs and in health responses.
 ///

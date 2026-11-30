@@ -108,6 +108,19 @@ pub mod event {
     pub const CATEGORY_CREATED: &str = "programmes.category_created";
     /// A category's label, description or default geometry policy changed.
     pub const CATEGORY_UPDATED: &str = "programmes.category_updated";
+    /// A participant registered. Recorded whether or not the address was new.
+    pub const ACCOUNT_REGISTERED: &str = "auth.account_registered";
+    /// A registration was refused because the address already had an account. The event is
+    /// the signal an operator watches for a stuffing run; nothing is disclosed to the client.
+    pub const REGISTRATION_DUPLICATE: &str = "auth.registration_duplicate";
+    /// An address was confirmed and the account activated.
+    pub const EMAIL_VERIFIED: &str = "auth.email_verified";
+    /// A password was reset through a recovery link; every session was revoked.
+    pub const PASSWORD_RESET: &str = "auth.password_reset";
+    /// The account moved to another address.
+    pub const EMAIL_CHANGED: &str = "auth.email_changed";
+    /// The old address cancelled an address change.
+    pub const EMAIL_CHANGE_CANCELLED: &str = "auth.email_change_cancelled";
     /// A category was retired: no new programme may accept it.
     pub const CATEGORY_RETIRED: &str = "programmes.category_retired";
     /// A programme was archived.

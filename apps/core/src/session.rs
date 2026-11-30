@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::auth::ClientContext;
 use crate::config::Config;
-use crate::ADMIN_SESSION_COOKIE;
+use crate::{ADMIN_SESSION_COOKIE, PARTICIPANT_SESSION_COOKIE};
 
 /// A session as the tables hold it.
 #[derive(Debug, Clone)]
@@ -92,6 +92,25 @@ pub fn session_cookie(token: &str, max_age: Duration) -> String {
 #[must_use]
 pub fn cleared_session_cookie() -> String {
     format!("{ADMIN_SESSION_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+}
+
+/// The `Set-Cookie` value for a participant session.
+///
+/// Same attributes as the administrator cookie and a different name: an operator signed
+/// into the console and a participant signed into the app in one browser are two sessions,
+/// and one `Set-Cookie` must not overwrite the other.
+#[must_use]
+pub fn participant_cookie(token: &str, max_age: Duration) -> String {
+    format!(
+        "{PARTICIPANT_SESSION_COOKIE}={token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={}",
+        max_age.num_seconds().max(0)
+    )
+}
+
+/// The `Set-Cookie` value that removes the participant session cookie.
+#[must_use]
+pub fn cleared_participant_cookie() -> String {
+    format!("{PARTICIPANT_SESSION_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
 }
 
 /// Extracts a cookie from a `Cookie` header.

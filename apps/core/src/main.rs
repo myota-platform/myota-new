@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! core                                   serve HTTP
+//! core worker                            send queued mail, and nothing else
 //! core provision-admin --email … --name … --password-stdin
 //! core --version
 //! ```
@@ -49,10 +50,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
             println!("{SERVICE_NAME} {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        Some("worker") => worker().await,
         Some("provision-admin") => provision_admin(&arguments[1..]).await,
         Some("serve") | None => serve().await,
         Some(other) => Err(format!(
-            "{other:?} is not a command; use `core`, `core provision-admin` or `core --version`"
+            "{other:?} is not a command; use `core`, `core worker`, `core provision-admin` or `core --version`"
         )
         .into()),
     }
@@ -95,6 +97,25 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     .await?;
 
     tracing::info!("stopped");
+    Ok(())
+}
+
+/// Runs the notification worker until a signal.
+///
+/// A separate mode rather than a thread inside the server: the API scales by replicas and
+/// the worker by one, and two processes are two independent things to scale.
+async fn worker() -> Result<(), Box<dyn Error>> {
+    initialise_tracing();
+    let config = Config::from_env()?;
+    let pool = db::connect(&config.database_url).await?;
+    let worker = myota_core::worker::Worker::from_config(pool, Arc::new(config))
+        .map_err(|error| -> Box<dyn Error> { error.into() })?;
+
+    tokio::select! {
+        () = worker.run() => {},
+        () = shutdown_signal() => {},
+    }
+    tracing::info!("worker stopped");
     Ok(())
 }
 

@@ -27,6 +27,7 @@
 //! checks-ops` follows: a suite that cannot run says so instead of silently
 //! reporting success.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -42,6 +43,14 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 use uuid::Uuid;
+
+/// How long a test waits between looks at the maildrop or the ledger.
+const MAIL_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+/// How many looks before a test calls it a failure: ten seconds.
+const MAIL_WAIT_ATTEMPTS: usize = 100;
+
+/// The origin the participant application is served from, as the mail templates see it.
+pub const PARTICIPANT_ORIGIN: &str = "https://participants.test.example.org";
 
 /// The service this suite configures as an internal client.
 pub const TEST_SERVICE: &str = "geodata";
@@ -66,11 +75,34 @@ pub struct Harness {
     pub pool: PgPool,
     pub config: Arc<Config>,
     pub tokens: Arc<TokenService>,
+    /// Where this process's maildrop transport writes rendered messages.
+    pub mail_dir: PathBuf,
+    /// The address this harness's participant calls appear to come from.
+    ///
+    /// The registration and resend limits are per client, and this suite shares one
+    /// database across tests *and* across runs: without a distinct address per harness the
+    /// eleventh registration in an hour would be refused and a passing suite would start
+    /// failing on the clock alone.
+    pub client_ip: String,
 }
 
 impl Harness {
     /// Builds the router over the test database, or `None` when there is none.
     pub async fn new() -> Option<Self> {
+        Self::build(false).await
+    }
+
+    /// The same harness with a maildrop transport, so mail can be read back.
+    ///
+    /// One directory per *process*, not per harness: several tests share this database and
+    /// every worker claims from the same queue, so a message queued by one test may be sent
+    /// by another test's worker. A per-harness directory would then lose the message. Each
+    /// test reads only the files addressed to its own (unique) address.
+    pub async fn with_maildrop() -> Option<Self> {
+        Self::build(true).await
+    }
+
+    async fn build(with_maildrop: bool) -> Option<Self> {
         let database_url = match std::env::var("CORE_TEST_DATABASE_URL") {
             Ok(url) if !url.trim().is_empty() => url,
             _ => {
@@ -82,13 +114,29 @@ impl Harness {
             }
         };
 
+        let mail_dir = std::env::temp_dir().join(format!(
+            "myota-maildrop-{}-{with_maildrop}",
+            std::process::id()
+        ));
+        let mail_lookup = if with_maildrop {
+            mail_dir.clone()
+        } else {
+            PathBuf::new()
+        };
         let config = Arc::new(
             Config::from_lookup(|name| match name {
+                "CORE_MAIL_TRANSPORT" if with_maildrop => Some("maildrop".to_string()),
+                "CORE_MAIL_DIR" if with_maildrop => Some(mail_lookup.to_string_lossy().to_string()),
+                "CORE_PUBLIC_BASE_URL" => Some(PARTICIPANT_ORIGIN.to_string()),
+                "CORE_MAIL_FROM" => Some("no-reply@myota.test".to_string()),
+                "CORE_MAIL_FROM_NAME" => Some("MyOTA test".to_string()),
                 "CORE_DATABASE_URL" => Some(database_url.clone()),
                 "CORE_JWT_SEED_BASE64" => Some(base64_key(&[21_u8; 32])),
                 "CORE_MFA_KEY_BASE64" => Some(base64_key(&[22_u8; 32])),
                 "CORE_JWT_KEY_ID" => Some("core-test".to_string()),
-                "CORE_TRUST_FORWARDED_FOR" => Some("false".to_string()),
+                "CORE_TRUST_FORWARDED_FOR" => {
+                    Some(if with_maildrop { "true" } else { "false" }.to_string())
+                }
                 "CORE_SERVICE_CLIENTS" => {
                     Some(format!(r#"{{"{TEST_SERVICE}":"{TEST_SERVICE_SECRET}"}}"#))
                 }
@@ -111,11 +159,14 @@ impl Harness {
             Arc::clone(&tokens),
         ));
 
+        let octets = Uuid::new_v4().into_bytes();
         Some(Self {
             app,
             pool,
             config,
             tokens,
+            mail_dir,
+            client_ip: format!("10.{}.{}.{}", octets[0], octets[1], octets[2] | 1),
         })
     }
 
@@ -414,6 +465,219 @@ impl Harness {
         .await
     }
 
+    // ── participant surface ───────────────────────────────────────────────────
+
+    /// The headers that carry this harness's client address.
+    pub fn participant_headers(&self) -> Vec<(&'static str, String)> {
+        vec![("x-forwarded-for", self.client_ip.clone())]
+    }
+
+    /// Registers a participant. Returns the raw status and body, so a test can compare two
+    /// registrations without the harness deciding they matched.
+    pub async fn register(
+        &self,
+        email: &str,
+        password: &str,
+        callsign: Option<&str>,
+    ) -> (StatusCode, Value) {
+        let (status, _, body) = self
+            .send(
+                "POST",
+                "/v1/auth/register",
+                Some(json!({
+                    "email": email,
+                    "displayName": "Test Participant",
+                    "password": password,
+                    "participationType": "OPERATOR",
+                    "callsign": callsign,
+                })),
+                &self.participant_headers(),
+            )
+            .await;
+        (status, body)
+    }
+
+    /// Posts a token to a participant endpoint.
+    pub async fn post_token(&self, path: &str, token: &str) -> (StatusCode, HeaderMap, Value) {
+        self.send(
+            "POST",
+            path,
+            Some(json!({ "token": token })),
+            &self.participant_headers(),
+        )
+        .await
+    }
+
+    /// Signs a participant in. Returns the status, headers and body.
+    pub async fn participant_login(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> (StatusCode, HeaderMap, Value) {
+        self.send(
+            "POST",
+            "/v1/auth/login",
+            Some(json!({ "email": email, "password": password })),
+            &self.participant_headers(),
+        )
+        .await
+    }
+
+    /// Signs a participant in and fails the test if it does not work.
+    pub async fn sign_in_participant(&self, email: &str, password: &str) -> SignedIn {
+        let (status, headers, body) = self.participant_login(email, password).await;
+        assert_eq!(status, StatusCode::OK, "participant sign-in: {body}");
+        SignedIn {
+            token: body["accessToken"].as_str().expect("a token").to_string(),
+            cookie: cookie_header(&headers).expect("a session cookie"),
+            session_id: body["sessionId"]
+                .as_str()
+                .expect("a session id")
+                .parse()
+                .expect("a uuid"),
+        }
+    }
+
+    // ── mail ─────────────────────────────────────────────────────────────────
+
+    /// Runs the notification worker until the queue has been quiet for a moment.
+    ///
+    /// The real worker, not a stub: the claim, the render, the ledger update and the job's
+    /// completion are the code the deployment runs.
+    ///
+    /// "Quiet", not "empty once": every test in this binary shares one queue, so another
+    /// test's worker may be holding the lease on *this* test's job while this one looks and
+    /// sees nothing to claim. Three consecutive empty passes is the point at which nothing
+    /// is in flight either.
+    pub async fn deliver_mail(&self) -> usize {
+        let worker =
+            myota_core::worker::Worker::from_config(self.pool.clone(), Arc::clone(&self.config))
+                .expect("the test harness configures a transport");
+        let mut passes = 0;
+        let mut quiet = 0;
+        while quiet < 3 {
+            if worker.run_once().await {
+                quiet = 0;
+                passes += 1;
+                assert!(passes < 200, "the queue never drained");
+            } else {
+                quiet += 1;
+                tokio::time::sleep(MAIL_WAIT).await;
+            }
+        }
+        passes
+    }
+
+    /// Waits for `count` messages at `address`, running the worker in between.
+    pub async fn wait_for_messages(&self, address: &str, count: usize) -> Vec<DeliveredMessage> {
+        for _ in 0..MAIL_WAIT_ATTEMPTS {
+            self.deliver_mail().await;
+            let messages = self.messages_to(address);
+            if messages.len() >= count {
+                return messages;
+            }
+            tokio::time::sleep(MAIL_WAIT).await;
+        }
+        panic!(
+            "expected {count} message(s) to {address}, saw {} after ten seconds",
+            self.messages_to(address).len()
+        );
+    }
+
+    /// Waits for the newest message at `address` that carries a token.
+    ///
+    /// A confirmation is not the only mail an address receives — a verification is followed
+    /// by a welcome — and the welcome has no link. Tests that need to click a link ask for
+    /// the message that has one.
+    pub async fn wait_for_token_message(&self, address: &str) -> DeliveredMessage {
+        for _ in 0..MAIL_WAIT_ATTEMPTS {
+            self.deliver_mail().await;
+            if let Some(message) = self
+                .messages_to(address)
+                .into_iter()
+                .rev()
+                .find(|message| !message.tokens().is_empty())
+            {
+                return message;
+            }
+            tokio::time::sleep(MAIL_WAIT).await;
+        }
+        panic!("no message with a token reached {address} within ten seconds");
+    }
+
+    /// Waits for the newest message at `address` whose token is not `not`.
+    ///
+    /// An address accumulates messages — a verification, a welcome, a recovery link — so
+    /// "the notice arrived" means "a token I have not already seen arrived".
+    pub async fn wait_for_token_message_not(&self, address: &str, not: &str) -> DeliveredMessage {
+        for _ in 0..MAIL_WAIT_ATTEMPTS {
+            self.deliver_mail().await;
+            if let Some(message) = self.messages_to(address).into_iter().rev().find(|message| {
+                !message.tokens().is_empty() && message.tokens().iter().all(|token| token != not)
+            }) {
+                return message;
+            }
+            tokio::time::sleep(MAIL_WAIT).await;
+        }
+        panic!("no message carrying a new token reached {address} within ten seconds");
+    }
+
+    /// Waits until the account's newest notification leaves `queued`, and returns its status.
+    pub async fn wait_for_notification(&self, address: &str) -> (String, Option<String>) {
+        for _ in 0..MAIL_WAIT_ATTEMPTS {
+            self.deliver_mail().await;
+            let row: Option<(String, Option<String>)> = sqlx::query_as(
+                "SELECT n.status, n.provider_id
+                   FROM notification n JOIN account a ON a.id = n.account_id
+                  WHERE a.email = $1 ORDER BY n.created_at DESC LIMIT 1",
+            )
+            .bind(address)
+            .fetch_optional(&self.pool)
+            .await
+            .expect("reading the notification")
+            .map(|(status, provider): (String, Option<String>)| (status, provider));
+            if let Some((status, provider)) = row {
+                if status != "queued" {
+                    return (status, provider);
+                }
+            }
+            tokio::time::sleep(MAIL_WAIT).await;
+        }
+        panic!("the notification for {address} stayed queued");
+    }
+
+    /// Every rendered message addressed to `address`, oldest first.
+    pub fn messages_to(&self, address: &str) -> Vec<DeliveredMessage> {
+        let prefix = format!("{}-", address.replace('@', "_at_"));
+        let Ok(entries) = std::fs::read_dir(&self.mail_dir) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(std::time::SystemTime, DeliveredMessage)> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with(&prefix) {
+                continue;
+            }
+            let Ok(document) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let written = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            found.push((written, DeliveredMessage::parse(&document)));
+        }
+        found.sort_by_key(|(written, _)| *written);
+        found.into_iter().map(|(_, message)| message).collect()
+    }
+
+    /// The newest message addressed to `address`.
+    pub fn newest_message_to(&self, address: &str) -> DeliveredMessage {
+        self.messages_to(address)
+            .pop()
+            .unwrap_or_else(|| panic!("no message was delivered to {address}"))
+    }
+
     pub async fn count_events(&self, account_id: Uuid, event_type: &str) -> i64 {
         sqlx::query_scalar(
             "SELECT count(*) FROM security_event WHERE account_id = $1 AND event_type = $2",
@@ -449,3 +713,68 @@ pub fn bearer(token: &str) -> (&'static str, String) {
 }
 
 // ── the acceptance criteria ───────────────────────────────────────────────────
+
+/// A message the maildrop transport wrote.
+pub struct DeliveredMessage {
+    /// The `Subject:` line.
+    pub subject: String,
+    /// The whole document, headers and both parts.
+    pub document: String,
+}
+
+impl DeliveredMessage {
+    fn parse(document: &str) -> Self {
+        let subject = document
+            .lines()
+            .find_map(|line| line.strip_prefix("Subject: "))
+            .unwrap_or_default()
+            .to_string();
+        Self {
+            subject,
+            document: document.to_string(),
+        }
+    }
+
+    /// The tokens in every link the message carries, in the order they appear.
+    ///
+    /// A token is the `token=` query value in a link; nothing else in a rendered message has
+    /// that shape.
+    #[must_use]
+    pub fn tokens(&self) -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut rest = self.document.as_str();
+        while let Some(at) = rest.find("token=") {
+            rest = &rest[at + "token=".len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                .unwrap_or(rest.len());
+            if end > 0 {
+                tokens.push(rest[..end].to_string());
+            }
+            rest = &rest[end..];
+        }
+        tokens
+    }
+
+    /// The one token this message carries, when exactly one is expected.
+    ///
+    /// A message carries its link twice — plain text and HTML — so the same token appears
+    /// more than once. What must not appear is *two different* tokens: that would mean the
+    /// two parts disagree about which link is real.
+    #[must_use]
+    pub fn token(&self) -> String {
+        let mut distinct: Vec<String> = Vec::new();
+        for token in self.tokens() {
+            if !distinct.contains(&token) {
+                distinct.push(token);
+            }
+        }
+        assert_eq!(
+            distinct.len(),
+            1,
+            "expected one distinct token in: {}",
+            self.document
+        );
+        distinct.remove(0)
+    }
+}

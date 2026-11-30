@@ -45,6 +45,12 @@ pub enum ProblemType {
     Gone,
     /// Too many attempts.
     RateLimited,
+    /// The password was right and the address was never confirmed. Deliberately
+    /// distinguishable from `Unauthorized`: a person who cannot sign in needs to know to
+    /// look in their mail, and that is worth the small amount of surface it adds.
+    EmailUnverified,
+    /// Registration is closed on this deployment.
+    RegistrationClosed,
     /// This service failed. Should be rare enough to be a bug report.
     Internal,
 }
@@ -70,6 +76,8 @@ impl ProblemType {
             // not meet a value the document never mentions.
             Self::Gone => "about:blank#not-found",
             Self::RateLimited => "about:blank#rate-limited",
+            Self::EmailUnverified => "about:blank#email-unverified",
+            Self::RegistrationClosed => "about:blank#registration-disabled",
             Self::Internal => "about:blank#internal",
         }
     }
@@ -87,6 +95,8 @@ impl ProblemType {
             Self::Conflict => StatusCode::CONFLICT,
             Self::Gone => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            Self::EmailUnverified => StatusCode::FORBIDDEN,
+            Self::RegistrationClosed => StatusCode::FORBIDDEN,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -107,6 +117,8 @@ impl ProblemType {
             Self::Conflict => "Conflict",
             Self::Gone => "Challenge expired",
             Self::RateLimited => "Too many requests",
+            Self::EmailUnverified => "The address has not been confirmed",
+            Self::RegistrationClosed => "Registration is closed",
             Self::Internal => "Internal error",
         }
     }

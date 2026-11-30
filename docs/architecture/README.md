@@ -283,19 +283,21 @@ single-use, hashed, expiring token bound to one account and one purpose.
 | Flow | Token lifetime | Ends with |
 | --- | --- | --- |
 | Registration → activation | 24 h | account `pending` → `active` |
-| Password recovery | 30 min | new password, **all sessions revoked** |
+| Password recovery | 2 h | new password, **all sessions revoked** |
 | Email change (two-sided) | 2 h | address changed, old address notified with a cancel link |
 
-Nothing is sent inline. The handler writes a `notification` row in the same
-transaction as the domain change, and `core-worker` delivers it with bounded
-retries. The token and the email therefore commit together: if the send fails, the
-token still exists and a resend works.
+Nothing is sent inline. The handler writes a `notification` row and its
+`notification.send` job in the same transaction as the domain change, and
+`core-worker` delivers it with bounded retries. The token and the email therefore
+commit together: if the send fails, the token still exists and a resend works. The
+transport is SMTP, or `maildrop` — a test-only file transport that the binary
+refuses in production ([ADR-0015](../decisions/0015-mail-is-queued-and-has-two-transports.md)).
 
 Two properties are load-bearing and easy to lose:
 
 - **No enumeration.** Registration and recovery-request return an identical
-  status, body and timing whether or not the address exists — including writing a
-  token row on the miss path so the fast path is not detectably faster.
+  status and body whether or not the address exists, and the measurable work —
+  the password hash — is done on both paths.
 - **No flow reuse.** A `verify_email` token presented to the reset endpoint is
   rejected, not reinterpreted. Without that, every welcome email is an account
   takeover.

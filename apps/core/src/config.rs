@@ -89,6 +89,19 @@ pub struct Config {
     /// nothing a `kubectl describe pod` does not already reveal to anyone who can read
     /// the pod.
     pub service_clients: std::collections::BTreeMap<String, String>,
+    /// The participant application's origin. Links in email are built from it — a link
+    /// built from the request's `Host` would be whatever the caller's proxy said.
+    pub public_base_url: String,
+    /// `development`, `test` or `production`. Only one decision depends on it today: the
+    /// maildrop transport is refused in production.
+    pub environment: String,
+    /// The envelope sender for mail.
+    pub mail_from: String,
+    /// The display name on `From:`.
+    pub mail_from_name: String,
+    /// How to send mail, or `None` when the deployment has no transport (the worker
+    /// refuses to start; the API keeps queuing).
+    pub mail_transport: Option<crate::mail::Transport>,
     /// Whether to take the client address from `X-Forwarded-For`. True behind the
     /// gateway, false when the service is addressed directly — otherwise a caller
     /// could choose its own rate-limit bucket by inventing a header.
@@ -109,6 +122,10 @@ impl std::fmt::Debug for Config {
             .field("refresh_idle", &self.refresh_idle)
             .field("refresh_absolute", &self.refresh_absolute)
             .field("trust_forwarded_for", &self.trust_forwarded_for)
+            .field("public_base_url", &self.public_base_url)
+            .field("environment", &self.environment)
+            .field("mail_from", &self.mail_from)
+            .field("mail_transport", &self.mail_transport)
             .field(
                 "service_clients",
                 &self.service_clients.keys().collect::<Vec<_>>(),
@@ -161,6 +178,18 @@ impl Config {
                 DEFAULT_LOCKOUT_THRESHOLD,
             )?,
             lockout_duration: seconds(&lookup, "CORE_LOCKOUT_SECONDS", DEFAULT_LOCKOUT_DURATION)?,
+            public_base_url: lookup("CORE_PUBLIC_BASE_URL")
+                .unwrap_or_else(|| "http://localhost:5173".to_string())
+                .trim_end_matches('/')
+                .to_string(),
+            environment: lookup("CORE_ENVIRONMENT")
+                .unwrap_or_else(|| "development".to_string())
+                .trim()
+                .to_lowercase(),
+            mail_from: lookup("CORE_MAIL_FROM")
+                .unwrap_or_else(|| "no-reply@myota.local".to_string()),
+            mail_from_name: lookup("CORE_MAIL_FROM_NAME").unwrap_or_else(|| "MyOTA".to_string()),
+            mail_transport: mail_transport(&lookup)?,
             service_clients: service_clients(&lookup)?,
             trust_forwarded_for: boolean(&lookup, "CORE_TRUST_FORWARDED_FOR", true)?,
         })
@@ -235,6 +264,110 @@ fn required(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Result<Stri
 /// A JSON object rather than one variable per service because the set is deployment
 /// data, not a schema: adding a service should not need a code change, and a malformed
 /// value should stop the process rather than silently authorising nobody.
+/// How this deployment sends mail, or `None` when it has no way to.
+///
+/// `maildrop` is refused in production: a transport that writes mail to a file and reports
+/// it delivered is a way to have every verification email silently go nowhere on the one
+/// environment where that matters.
+fn mail_transport(
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<crate::mail::Transport>, ConfigError> {
+    use crate::mail::{SmtpSettings, Tls, Transport};
+    use std::path::PathBuf;
+
+    let environment = lookup("CORE_ENVIRONMENT")
+        .unwrap_or_else(|| "development".to_string())
+        .trim()
+        .to_lowercase();
+    let raw = lookup("CORE_MAIL_TRANSPORT")
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty());
+
+    match raw.as_deref() {
+        None => Ok(None),
+        Some("maildrop") => {
+            if environment == "production" {
+                return Err(ConfigError(
+                    "CORE_MAIL_TRANSPORT=maildrop is refused in production: it writes mail to \
+                     a file and reports it delivered. Configure SMTP for this deployment."
+                        .into(),
+                ));
+            }
+            let directory = lookup("CORE_MAIL_DIR")
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "/var/lib/myota/maildrop".to_string());
+            Ok(Some(Transport::Maildrop(PathBuf::from(directory))))
+        }
+        Some("smtp") => {
+            let host = required(lookup, "CORE_SMTP_HOST")?;
+            let port: u16 = required(lookup, "CORE_SMTP_PORT")?
+                .parse()
+                .map_err(|_| ConfigError("CORE_SMTP_PORT is not a port number".into()))?;
+            let tls = match lookup("CORE_SMTP_TLS")
+                .unwrap_or_else(|| "starttls".to_string())
+                .trim()
+                .to_lowercase()
+                .as_str()
+            {
+                "starttls" => Tls::StartTls,
+                "implicit" => Tls::Implicit,
+                "none" => Tls::None,
+                other => {
+                    return Err(ConfigError(format!(
+                        "CORE_SMTP_TLS is {other:?}; use starttls, implicit or none"
+                    )))
+                }
+            };
+            // A relay on loopback or a private network may be plaintext; one across the
+            // internet may not. Refusing the combination is the difference between a
+            // configured relay and a credential sent in the clear.
+            if tls == Tls::None
+                && !looks_private(&host)
+                && lookup("CORE_SMTP_ALLOW_PLAINTEXT")
+                    .map(|value| value.trim().to_lowercase())
+                    .as_deref()
+                    != Some("true")
+            {
+                return Err(ConfigError(format!(
+                    "CORE_SMTP_TLS=none for the non-local host {host:?}; set \
+                     CORE_SMTP_ALLOW_PLAINTEXT=true to accept sending credentials in the clear"
+                )));
+            }
+            let username = lookup("CORE_SMTP_USERNAME").filter(|value| !value.trim().is_empty());
+            let password = lookup("CORE_SMTP_PASSWORD").filter(|value| !value.trim().is_empty());
+            if username.is_some() != password.is_some() {
+                return Err(ConfigError(
+                    "CORE_SMTP_USERNAME and CORE_SMTP_PASSWORD are set one without the other"
+                        .into(),
+                ));
+            }
+            Ok(Some(Transport::Smtp(SmtpSettings {
+                host,
+                port,
+                tls,
+                username,
+                password,
+                from: lookup("CORE_MAIL_FROM")
+                    .unwrap_or_else(|| "no-reply@myota.local".to_string()),
+                from_name: lookup("CORE_MAIL_FROM_NAME").unwrap_or_else(|| "MyOTA".to_string()),
+            })))
+        }
+        Some(other) => Err(ConfigError(format!(
+            "CORE_MAIL_TRANSPORT is {other:?}; use smtp or maildrop"
+        ))),
+    }
+}
+
+/// Whether a host is loopback or a cluster-local name, where plaintext is acceptable.
+fn looks_private(host: &str) -> bool {
+    host == "localhost"
+        || host == "127.0.0.1"
+        || host == "::1"
+        || host.ends_with(".svc.cluster.local")
+        || host.ends_with(".local")
+}
+
+/// Reads `CORE_MAIL_TRANSPORT`'s maildrop directory, for the chart's own documentation.
 fn service_clients(
     lookup: &impl Fn(&str) -> Option<String>,
 ) -> Result<std::collections::BTreeMap<String, String>, ConfigError> {

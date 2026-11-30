@@ -34,6 +34,14 @@ web:
 services:
   core:
     enabled: true
+    # Not `production`: this environment has no mail relay, and the maildrop transport —
+    # which writes rendered messages to a file and reports them delivered — is refused in
+    # production by the binary itself, not merely by this file.
+    environment: test
+    # Every link in every email is built from this origin.
+    publicBaseUrl: https://myota-test.ea7klk.es
+    mail:
+      transport: maildrop
     database:
       # The pooler, never `myota-core-postgres`: the NetworkPolicy is what enforces it
       # and the audit trail is what proves it.

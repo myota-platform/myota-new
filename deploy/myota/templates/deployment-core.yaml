@@ -58,53 +58,7 @@ spec:
             - name: http
               containerPort: {{ $core.port }}
           env:
-            - name: CORE_LISTEN_ADDR
-              value: "0.0.0.0:{{ $core.port }}"
-            - name: CORE_OTP_ISSUER
-              value: {{ $core.otpIssuer | quote }}
-            # Discrete variables rather than a DSN, so the password is a Secret
-            # reference and everything else is readable configuration.
-            - name: CORE_DB_HOST
-              value: {{ $core.database.host | quote }}
-            - name: CORE_DB_PORT
-              value: {{ $core.database.port | quote }}
-            - name: CORE_DB_NAME
-              value: {{ $core.database.name | quote }}
-            - name: CORE_DB_USER
-              value: {{ $core.database.user | quote }}
-            - name: CORE_DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $core.database.secretName }}
-                  key: {{ $core.database.secretKey }}
-            - name: CORE_JWT_SEED_BASE64
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $core.signingSecretName }}
-                  key: jwt-seed-base64
-            - name: CORE_JWT_KEY_ID
-              value: {{ $core.signingKeyID | quote }}
-            - name: CORE_MFA_KEY_BASE64
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $core.signingSecretName }}
-                  key: mfa-key-base64
-            # The service credentials, as one JSON object. `optional: true` because an
-            # environment where nothing calls an internal endpoint is a valid state —
-            # and the service then answers 401 to every service token, which is the
-            # correct fail-closed behaviour rather than a crash.
-            - name: CORE_SERVICE_CLIENTS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $core.serviceClientsSecretName }}
-                  key: clients.json
-                  optional: true
-            # The gateway forwards X-Forwarded-For; believing it is correct only
-            # because nothing else can reach this Service directly.
-            - name: CORE_TRUST_FORWARDED_FOR
-              value: "true"
-            - name: RUST_LOG
-              value: {{ $core.logLevel | quote }}
+            {{- include "myota.core.env" (dict "core" $core) | nindent 12 }}
           # `/internal/healthz` is the contract's liveness operation — the same one the
           # gateway aggregates, so the kubelet and the gateway cannot disagree about
           # whether this replica is up. `/readyz` adds the database check: a replica

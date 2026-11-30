@@ -1,0 +1,84 @@
+{{- /*
+The `core-worker`: sends the mail the API queued.
+
+A separate Deployment rather than a sidecar or a thread, because the two processes scale on
+different things. The API scales with requests and holds no state; the worker scales with
+the mail queue and holds a lease. One replica is enough for now — SMTP is network-bound and
+a single worker clears a registration burst in seconds — and the job table's lease makes a
+second replica safe rather than necessary, exactly as `geodata-worker` is.
+
+`Recreate` rather than `RollingUpdate`: two workers briefly overlapping during an upgrade is
+harmless (claims are disjoint) and `maxUnavailable: 0` on a worker would double the pods a
+deploy consumes for no benefit.
+
+No probes. A worker serves nothing on HTTP: a database or relay that is away makes it log
+and retry, and a liveness probe that is really a dependency check turns a relay outage into a
+crash loop and a hundred duplicate sends.
+
+`readOnlyRootFilesystem` still holds: with the `maildrop` transport the directory is an
+emptyDir, mounted below, and it is the only thing the process writes.
+*/ -}}
+{{- if and .Values.services.core.enabled (.Values.services.core.worker).enabled }}
+{{- $core := .Values.services.core }}
+{{- $mail := $core.mail | default dict }}
+{{- $maildrop := eq ($mail.transport | default "") "maildrop" }}
+{{- $maildropDirectory := ($mail.maildrop | default dict).directory | default "/var/lib/myota/maildrop" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: core-worker
+    myota.service: core
+spec:
+  replicas: {{ $core.worker.replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: core-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: core-worker
+        myota.role: worker
+        {{- include "myota.labels" . | nindent 8 }}
+        myota.service: core
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: core-worker
+          image: {{ required "images.core is required when services.core.enabled" .Values.images.core }}
+          args: ["worker"]
+          imagePullPolicy: IfNotPresent
+          env:
+            {{- include "myota.core.env" (dict "core" $core) | nindent 12 }}
+          {{- if $maildrop }}
+          volumeMounts:
+            - name: maildrop
+              mountPath: {{ $maildropDirectory }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $core.worker.resources | nindent 12 }}
+      {{- if $maildrop }}
+      volumes:
+        # A file a pod writes and loses with the pod. That is the point of the transport:
+        # it exists so an environment with no relay can still exercise the flows, and a
+        # message that outlived the test would be a mailbox nobody reads.
+        - name: maildrop
+          emptyDir: {}
+      {{- end }}
+{{- end }}

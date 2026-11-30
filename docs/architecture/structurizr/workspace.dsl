@@ -51,7 +51,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
             gateway = container "API Gateway" "Single entry point. Holds the composed OpenAPI contract, serves the playground at /docs, routes by prefix, and enforces the session audience against the route class. Stateless; no database." "Go 1.24, Chi"
 
-            core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger. Runs as api, worker, and relay from one image." "Rust 2024, Axum, SQLx"
+            core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger. Two Deployments from one image: core serves HTTP, core-worker claims notification.send jobs and delivers. A relay mode is planned and not built." "Rust 2024, Axum, SQLx"
             geodata = container "geodata" "Spatial catalogue: entities and geometry, source adapters and imports, conflation, review, and provenance. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
             activity = container "activity" "Activations, QSOs and ADIF import, award definitions and issuance, statistics and leaderboards." "Go 1.24, Echo, pgx"
 
@@ -68,7 +68,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // ------------------------------------------------------------------
 
         objectStorage = softwareSystem "Silo object storage" "S3-compatible store (PGSTY Silo) in namespace silo, shared with other tenants. Three buckets per environment: imports (expires 30 days), content, records. Uploads use presigned URLs signed for the public host, so file bytes never traverse an API replica." "External"
-        smtp = softwareSystem "SMTP Relay" "SMTP relay for outbound email. Consumed by core only, through the notification ledger." "External"
+        smtp = softwareSystem "SMTP Relay" "SMTP relay for outbound email. Consumed by core-worker only, from the notification ledger. An environment without a relay runs the maildrop transport instead, which writes .eml files and is refused in production." "External"
 
         // ------------------------------------------------------------------
         // Relationships — people to front ends
@@ -115,7 +115,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         geodata -> objectStorage "Streams import sources and writes attachments" "HTTPS, presigned"
         activity -> objectStorage "Stores award certificates" "HTTPS, presigned"
         core -> objectStorage "Stores callsign evidence" "HTTPS, presigned"
-        core -> smtp "Sends verification, recovery, and address-change mail" "SMTP over TLS"
+        core -> smtp "The worker sends verification, recovery, and address-change mail" "SMTP over TLS, or a file in test"
 
         // ------------------------------------------------------------------
         // Relationships — service to service
@@ -158,6 +158,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
                     containerInstance gateway
                     containerInstance core
+                    coreWorker = containerInstance core "worker" "Sends the mail api queued: claims notification.send, renders the template, records the attempt."
                     containerInstance geodata
                     containerInstance activity
                     containerInstance adminWeb

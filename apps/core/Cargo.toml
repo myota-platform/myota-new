@@ -69,6 +69,13 @@ data-encoding = "2"
 # backup that contains it is a backup that weakens every administrator account.
 aes-gcm = "0.10"
 
+# SMTP over TLS. `rustls` and a bundled root store rather than an SMTP crate:
+# `lettre` resolves `icu` 2, which needs Rust 1.88, and the protocol this service
+# needs is EHLO/AUTH/MAIL/RCPT/DATA — see `mail`. `ring` is already in the tree via
+# sqlx, so this adds no new crypto provider.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "0.26"
+
 # The transactional outbox, written once and mirrored in Go. A role change publishes
 # `core.role.changed.v1` inside the transaction that changes it.
 myota-ops = { path = "../../libs/ops/rust" }

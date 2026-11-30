@@ -481,6 +481,47 @@ paths:
                 status: 410
                 requestId: 7c1f9e0a-3f2f-4d6e-9b71-1a2b3c4d5e6f
 
+  /v1/auth/email/change/cancel:
+    post:
+      operationId: core.auth.cancelEmailChange
+      summary: Cancel a pending address change
+      description: |
+        The link in the **notice** sent to the old address. It cancels the pending
+        change and kills the confirmation link in the same act, so a confirmation
+        read later from the new mailbox cannot move an account whose owner said no.
+
+        A confirmation token does not cancel: it was issued for the new address,
+        and only the address the account still has may refuse the move.
+      tags: [auth]
+      security: []
+      x-idempotency: not-applicable
+      x-idempotency-reason: The token is single-use.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+            example:
+              token: [redacted]
+      responses:
+        '204':
+          description: The pending change is cancelled and the account keeps its address.
+        '400':
+          $ref: '../shared/components.yaml#/components/responses/ProblemBadRequest'
+        '410':
+          description: The token expired or was already used.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../shared/components.yaml#/components/schemas/Problem'
+              example:
+                type: about:blank#not-found
+                title: Token is no longer valid
+                status: 410
+                requestId: 7c1f9e0a-3f2f-4d6e-9b71-1a2b3c4d5e6f
+
+
   /v1/auth/sessions:
     get:
       operationId: core.auth.listSessions

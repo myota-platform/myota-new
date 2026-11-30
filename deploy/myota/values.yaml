@@ -146,6 +146,40 @@ services:
     # what lets the gateway hold both keys during the overlap.
     signingKeyID: core-1
     logLevel: info
+    # `production` refuses the maildrop transport. Anything else permits it, which is what
+    # makes the test environment able to exercise the flows without a relay.
+    environment: production
+    # Where the participant application is served. Every link in every email is built from
+    # it, so it is the browser-facing origin — never the admin console's.
+    publicBaseUrl: ""
+    # Outbound mail. `transport` empty means "no mail": the API still queues notifications
+    # and the worker refuses to start, which is a visible misconfiguration rather than
+    # messages that silently never leave.
+    mail:
+      transport: ""
+      from: no-reply@myota.local
+      fromName: MyOTA
+      smtp:
+        host: ""
+        port: 587
+        tls: starttls
+        # Holds `username` and `password`. Applied by hand from a SOPS file (ADR-0003),
+        # never carried in a bundle. Both are optional: a relay on the cluster network may
+        # accept mail without a credential.
+        secretName: myota-core-smtp
+        # Only for a relay that genuinely cannot do TLS on a network we control.
+        allowPlaintext: false
+      maildrop:
+        # An environment with no relay. Refused in production; the directory is an
+        # emptyDir, so the messages go with the pod.
+        directory: /var/lib/myota/maildrop
+    # The notification worker: it sends what the API queued.
+    worker:
+      enabled: true
+      replicas: 1
+      resources:
+        requests: {cpu: 25m, memory: 96Mi}
+        limits: {memory: 256Mi}
     database:
       # The pooler, never the database: AGENTS.md rule 17 makes it the only path.
       host: ""

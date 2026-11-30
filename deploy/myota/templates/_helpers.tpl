@@ -107,3 +107,109 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- $sum | sha256sum | trunc 12 -}}
 {{- end }}
+
+{{- /*
+The `core` container environment, shared by the API and the worker.
+
+One helper rather than two copies: the mail settings are the whole reason the worker
+exists, and a worker whose `CORE_MAIL_TRANSPORT` had drifted from the API's would
+queue messages the other side could not deliver. The API carries the same block even
+though it never sends — a misconfigured transport should fail both pods at startup,
+not half the platform hours later.
+
+`CORE_PUBLIC_BASE_URL` is where the participant application is served. Links in email
+are built from it rather than from the request, so a message queued by a job carries
+the same link a handler would have written.
+*/ -}}
+{{- define "myota.core.env" -}}
+{{- $core := .core }}
+{{- $mail := $core.mail | default dict }}
+- name: CORE_LISTEN_ADDR
+  value: "0.0.0.0:{{ $core.port }}"
+- name: CORE_OTP_ISSUER
+  value: {{ $core.otpIssuer | quote }}
+- name: CORE_ENVIRONMENT
+  value: {{ $core.environment | default "production" | quote }}
+- name: CORE_PUBLIC_BASE_URL
+  value: {{ required "services.core.publicBaseUrl is required: every email link is built from it" $core.publicBaseUrl | quote }}
+# Discrete variables rather than a DSN, so the password is a Secret reference and
+# everything else is readable configuration.
+- name: CORE_DB_HOST
+  value: {{ $core.database.host | quote }}
+- name: CORE_DB_PORT
+  value: {{ $core.database.port | quote }}
+- name: CORE_DB_NAME
+  value: {{ $core.database.name | quote }}
+- name: CORE_DB_USER
+  value: {{ $core.database.user | quote }}
+- name: CORE_DB_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $core.database.secretName }}
+      key: {{ $core.database.secretKey }}
+- name: CORE_JWT_SEED_BASE64
+  valueFrom:
+    secretKeyRef:
+      name: {{ $core.signingSecretName }}
+      key: jwt-seed-base64
+- name: CORE_JWT_KEY_ID
+  value: {{ $core.signingKeyID | quote }}
+- name: CORE_MFA_KEY_BASE64
+  valueFrom:
+    secretKeyRef:
+      name: {{ $core.signingSecretName }}
+      key: mfa-key-base64
+# The service credentials, as one JSON object. `optional: true` because an environment
+# where nothing calls an internal endpoint is a valid state — and the service then
+# answers 401 to every service token, which is the correct fail-closed behaviour rather
+# than a crash.
+- name: CORE_SERVICE_CLIENTS
+  valueFrom:
+    secretKeyRef:
+      name: {{ $core.serviceClientsSecretName }}
+      key: clients.json
+      optional: true
+# The gateway forwards X-Forwarded-For; believing it is correct only because nothing
+# else can reach this Service directly.
+- name: CORE_TRUST_FORWARDED_FOR
+  value: "true"
+{{- if $mail.transport }}
+- name: CORE_MAIL_TRANSPORT
+  value: {{ $mail.transport | quote }}
+- name: CORE_MAIL_FROM
+  value: {{ $mail.from | quote }}
+- name: CORE_MAIL_FROM_NAME
+  value: {{ $mail.fromName | quote }}
+{{- if eq $mail.transport "smtp" }}
+{{- $smtp := $mail.smtp }}
+- name: CORE_SMTP_HOST
+  value: {{ required "services.core.mail.smtp.host is required when the transport is smtp" $smtp.host | quote }}
+- name: CORE_SMTP_PORT
+  value: {{ $smtp.port | quote }}
+- name: CORE_SMTP_TLS
+  value: {{ $smtp.tls | quote }}
+- name: CORE_SMTP_ALLOW_PLAINTEXT
+  value: {{ $smtp.allowPlaintext | default false | quote }}
+# Optional as a pair: a relay on the cluster network may accept mail without a
+# credential, and the binary refuses a username without a password.
+- name: CORE_SMTP_USERNAME
+  valueFrom:
+    secretKeyRef:
+      name: {{ $smtp.secretName }}
+      key: username
+      optional: true
+- name: CORE_SMTP_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $smtp.secretName }}
+      key: password
+      optional: true
+{{- end }}
+{{- if eq $mail.transport "maildrop" }}
+- name: CORE_MAIL_DIR
+  value: {{ $mail.maildrop.directory | default "/var/lib/myota/maildrop" | quote }}
+{{- end }}
+{{- end }}
+- name: RUST_LOG
+  value: {{ $core.logLevel | quote }}
+{{- end }}

@@ -92,6 +92,7 @@ mod authority;
 mod categories;
 mod identity;
 mod operations;
+mod participant_auth;
 mod participants;
 mod programmes;
 
@@ -127,6 +128,8 @@ pub fn router(state: AppState) -> Router {
         .merge(categories::routes())
         // The platform's own state: queue depth, outbox lag, dead letters.
         .merge(operations::routes())
+        // The participant surface: registration, recovery, sign-in, the account.
+        .merge(participant_auth::routes())
         .route("/v1/admin/auth/reauth", post(reauthenticate))
         // Every request body this service accepts is a few hundred bytes. The limit
         // is here rather than in the gateway because a service must not depend on a

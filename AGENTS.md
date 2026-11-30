@@ -649,7 +649,7 @@ one delivery worker, one SMTP credential.
 | Flow | Token | Lifetime | Ends with |
 | --- | --- | --- | --- |
 | Registration → activation | `verify_email` | 24 h | `pending` → `active` |
-| Password recovery | `reset_password` | 30 min | new password, all sessions revoked |
+| Password recovery | `reset_password` | 2 h | new password, all sessions revoked |
 | Email change | `change_email` | 2 h | address changed, old address notified |
 
 Rules that must not be relaxed:
@@ -663,13 +663,22 @@ Rules that must not be relaxed:
 - **Re-check `email` on use.** If the address changed after issue, the token no
   longer applies — this is what stops an attacker who controls the old address.
 - **Single use, and issuing invalidates prior tokens** for the same
-  `(account_id, purpose)`. `WHERE used_at IS NULL` so a race cannot redeem twice.
-- **No enumeration.** Registration and recovery-request must return identical
-  status, body and **timing** whether or not the address exists. Do the token
-  write on the miss path too, or the fast path is detectable with a stopwatch.
-- **Email is never sent inline.** Write a `notification` row in the domain
-  transaction; `core-worker` delivers with bounded retries (8 attempts, then
-  `dead`). The token and the email commit together.
+  `(account_id, purpose, email)`. Per address, not merely per purpose: the
+  address-change confirmation and the notice to the old address must both stay
+  live. `WHERE used_at IS NULL` so a race cannot redeem twice.
+- **No enumeration.** Registration and recovery-request return identical status
+  and body whether or not the address exists, and the work that is measurable —
+  the password hash, the network — is done on both paths. A "token row on the
+  miss path" is not available: `verification_token.account_id` is a foreign key,
+  and bending the schema around a decoy row would be the tail wagging the dog.
+- **Email is never sent inline.** Write a `notification` row *and* its
+  `notification.send` job in the domain transaction; `core-worker` delivers with
+  bounded retries (8 attempts, then `dead`). The token and the email commit
+  together. See [ADR-0015](docs/decisions/0015-mail-is-queued-and-has-two-transports.md).
+- **Two transports, one of which cannot reach production.** `smtp` is real;
+  `maildrop` writes `.eml` files and must be refused when
+  `CORE_ENVIRONMENT=production`, in the binary and not only in the values file.
+  The chart's default environment is `production` for this reason.
 - **`template` is an allowlisted id**, never caller-supplied text. Otherwise the
   notification system is an open relay.
 - **Password reset revokes every session.** A reset means the password was lost or
@@ -680,7 +689,9 @@ Rules that must not be relaxed:
   sending subdomain. If password resets land in spam, users cannot recover
   accounts.
 
-See [docs/architecture/email-flows.md](docs/architecture/email-flows.md).
+The relay's host, port, TLS mode and sender are configuration (chart values); its
+credential is `myota-core-smtp` with `username` and `password`, applied from SOPS
+and never committed. See [docs/architecture/email-flows.md](docs/architecture/email-flows.md).
 
 ## 12. Horizontal scaling is a correctness property
 

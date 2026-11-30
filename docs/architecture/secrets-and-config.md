@@ -209,7 +209,7 @@ Small and explicit. Every entry has an owner and a rotation path.
 | `activity-db` | `superuser-password`, `app-password` | activity | On compromise; 90-day scheduled |
 | `core-session-key` | `ed25519-private`, `kid` | core (mounted only by core) | 180 days, two keys valid during rollover |
 | `s3-credentials` | `access-key`, `secret-key` | core, geodata, activity | 180 days, or on suspicion |
-| `smtp-credentials` | `user`, `password` | core | On provider change |
+| `myota-core-smtp` | `username`, `password` | core | On relay or provider change |
 | `webauthn-rp` | `rp-secret` | core | On domain change |
 
 Seven secrets per environment. There is no broker credential: ADR-0004 removed
@@ -226,6 +226,14 @@ reviewable diff, and a value inside an encrypted file is not.
 
 One user per environment, so the credential exists twice under the same name in two
 namespaces. See [object-storage.md](object-storage.md).
+
+**`myota-core-smtp` is not applied yet, and deliberately so.** This cluster has no SMTP
+relay, and the test environment uses the `maildrop` transport instead — which is refused when
+`CORE_ENVIRONMENT=production` (ADR-0015). The chart references the Secret with `optional:
+true` on both keys, so an environment without a relay still starts and renders; the moment a
+relay exists, the Secret is applied from a SOPS file under `deploy/myota/secrets/` and the
+environment's values flip to `mail.transport: smtp`. Nothing else changes: the relay's host,
+port, TLS mode and sender are configuration and live in the values file.
 
 The legacy deployment had `registry-credentials` duplicated into
 16 namespaces (`infra/REMOVE-SEALED-SECRETS.md`), plus per-service URL bundles,

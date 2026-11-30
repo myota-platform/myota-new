@@ -1,78 +1,99 @@
 # Email flows
 
-Registration, activation, password recovery, and email change. These are the
-flows an account depends on before it can do anything else, and the ones where a
-mistake is either a lockout or an account takeover.
+Registration, activation, password recovery, address change, and the worker that sends the
+mail. These are the flows an account depends on before it can do anything else, and the ones
+where a mistake is either a lockout or an account takeover.
 
-Everything here is owned by `core`. There is one notification ledger, one delivery
-pipeline, and one SMTP credential — see
-[secrets-and-config.md](secrets-and-config.md).
+Everything here is owned by `core`. There is one notification ledger, one delivery pipeline,
+and one mail credential — see [secrets-and-config.md](secrets-and-config.md).
 
-## The four flows
+## The flows
 
 | Flow | Trigger | Token | Lifetime | Ends with |
 | --- | --- | --- | --- | --- |
-| **Registration** | `POST /v1/auth/register` | verification | 24 h | account activated |
-| **Password recovery** | `POST /v1/auth/recovery/request` | reset | 30 min | password changed, sessions revoked |
-| **Email change** | `POST /v1/me/email/change` | confirm (sent to new address) | 2 h | address changed, both parties notified |
-| **Email reverification** | bounces or admin edit | verification | 24 h | address re-confirmed |
+| **Registration** | `POST /v1/auth/register` | `verify_email` | 24 h | account activated by `POST /v1/auth/verify-email` |
+| **Resend** | `POST /v1/auth/verification/resend` | `verify_email` | 24 h | a new link; the previous one is dead |
+| **Password recovery** | `POST /v1/auth/password/forgot` | `reset_password` | 2 h | password changed by `POST /v1/auth/password/reset`, every session revoked |
+| **Address change** | `POST /v1/auth/email/change` | `change_email`, two of them | 2 h | `POST /v1/auth/email/change/confirm` moves the account |
+| **Address change, refused** | the notice sent to the old address | `change_email` | 2 h | `POST /v1/auth/email/change/cancel` ends it and kills the confirmation |
 
-All four use the same primitive: a single-use, hashed, expiring token bound to one
-account and one purpose.
+Every one of them uses the same primitive: a single-use, hashed, expiring token bound to one
+account, one purpose and one address.
 
 ## Delivery pipeline
 
-Email is not sent inline. The HTTP handler writes a delivery row in the same
-transaction as the domain change, and a worker sends it.
+Email is not sent inline. The HTTP handler writes the notification and the job that sends it
+in the same transaction as the domain change, and `core-worker` delivers it afterwards.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant API as core-api
+    participant API as core (API)
     participant DB as myota_core
     participant W as core-worker
-    participant SMTP as SMTP relay
+    participant SMTP as SMTP relay or maildrop
 
     API->>DB: BEGIN
-    API->>DB: domain change (account, token, email changed)
-    API->>DB: INSERT notification (status=queued, template, payload)
+    API->>DB: domain change (account, verification_token)
+    API->>DB: INSERT notification (queued, template, payload)
+    API->>DB: INSERT ops.job (kind=notification.send)
     API->>DB: COMMIT
     API-->>API: 202 accepted, generic body
 
-    W->>DB: claim ops.job (kind=notification.send) SKIP LOCKED
-    W->>DB: resolve recipient, render template
-    W->>SMTP: send (STARTTLS, per-message id)
+    W->>DB: claim ops.job SKIP LOCKED, lease
+    W->>DB: read notification (queued)
+    W->>DB: check email_suppression
+    W->>SMTP: render + send
     alt accepted
-        W->>DB: status=delivered, sent_at
-    else transient failure (4xx, timeout)
-        W->>DB: attempts+1, available_at = now + backoff
-    else permanent failure (5xx, invalid recipient)
+        W->>DB: status=delivered, provider_id, attempts
+        W->>DB: job completed
+    else transient (4xx, timeout, refused)
+        W->>DB: notification queued, attempt recorded
+        W->>DB: job failed, retried on its backoff
+    else permanent (5xx, malformed address)
         W->>DB: status=dead, reason
+        W->>DB: job completed — the giving-up is the work
     end
 ```
 
-Why this shape and not a direct `smtp.send()` in the request handler:
+Why this shape and not a direct send in the request handler:
 
-- **The token and the email commit together.** If the send fails, the token still
-  exists and a resend works. If the transaction rolls back, no email goes out for
-  an account that was never created.
-- **A slow SMTP server does not hold an HTTP request open**, and does not consume
-  a database connection while waiting.
-- **Retries are bounded and observable.** The legacy worker exhausted at 8
-  attempts and moved to `DEAD_LETTER`; the status column is the audit trail.
+- **The token and the email commit together.** If the send fails, the token still exists and
+  a resend works. If the transaction rolls back, no email goes out for an account that was
+  never created.
+- **A slow relay does not hold an HTTP request open**, and does not occupy a database
+  connection while it waits.
+- **Retries are bounded and observable.** The ledger's `status` and `attempts` are the audit
+  trail; a dead notification is a row an operator can find, not a log line that scrolled away.
 
 | Concern | Value |
 | --- | --- |
-| Attempts before dead | 8 |
-| Backoff | 30 s, 2 m, 10 m, 30 m, 2 h, 6 h, 12 h |
-| Per-message timeout | 10 s |
-| Worker concurrency | 4 per replica (SMTP is the bottleneck, not CPU) |
+| Attempts before dead | 8 (`notification_attempts_bounded`) |
+| Worker concurrency | 8 claims per pass, leased per replica |
+| Idle poll | 2 s |
+| Transport | `CORE_MAIL_TRANSPORT=smtp` or `maildrop` |
+
+## Two transports, one of which cannot reach production
+
+`smtp` is the real one: implicit TLS or STARTTLS, AUTH PLAIN when a credential is configured,
+and a refusal at startup if `CORE_SMTP_TLS=none` names a host that is not loopback or
+cluster-local — the difference between a configured relay and a credential sent in the clear.
+
+`maildrop` writes each rendered message as an `.eml` file into `CORE_MAIL_DIR` and reports it
+delivered. It exists because this cluster has no relay, and a flow that cannot be exercised
+in the test environment is a flow that is only tested by reading it. It is refused twice:
+`Config` returns an error when `CORE_ENVIRONMENT=production`, and the worker checks again
+before it claims anything. The chart mounts the directory as an `emptyDir`, so the messages
+go with the pod — there is no mailbox to leave behind.
+
+The test environment therefore runs `environment: test` and `mail: {transport: maildrop}`.
+Production must run `smtp`; the chart's default `environment` is `production` precisely so a
+rendered bundle cannot quietly keep the file transport.
 
 ## Tokens
 
-One table, one purpose per row. A token is never reused across flows, because a
-verification token that could reset a password would make every leaked welcome
-email an account takeover.
+One table, one purpose per row. A token is never reused across flows, because a verification
+token that could reset a password would make every leaked welcome email an account takeover.
 
 ```
 verification_token
@@ -89,189 +110,180 @@ Rules that make it safe:
 
 - **The raw token exists only in the email.** The database holds a hash. A dump of
   `myota_core` does not let anyone reset a password.
-- **`purpose` is checked on use.** A `verify_email` token presented to the reset
-  endpoint is rejected — not downgraded, not reinterpreted.
-- **`email` is checked on use.** If the address changed after the token was
-  issued, the token no longer applies. This is what stops an attacker who
-  controls the old address from taking over after a change.
-- **Single use.** `used_at` is set in the same transaction that performs the
-  action, with `WHERE used_at IS NULL` so a race cannot redeem twice.
-- **Issuing invalidates prior tokens** for the same `(account_id, purpose)`, so a
-  resend does not leave a second live link.
+- **`purpose` is checked before anything else.** A `verify_email` token presented to
+  `/v1/auth/password/reset` is refused with `400` — not downgraded, not reinterpreted.
+- **`email` is checked where the caller knows which address it expects.** Reset checks it
+  against the account's current address; the address-change confirmation and cancellation
+  check it against the address they act on. This is what stops whoever controls an old
+  mailbox from taking over after a change.
+- **Single use.** `used_at` is set in the same transaction as the action, with
+  `WHERE used_at IS NULL`, so a race cannot redeem twice. A second redemption is `410`.
+- **Issuing invalidates prior tokens** for the same `(account_id, purpose, email)`, so a
+  resend does not leave a second live link — and, because invalidation is per address, the
+  confirmation sent to a new address does not kill the notice sent to the old one.
 - **256 bits of entropy**, URL-safe base64, from a CSPRNG.
 
-The link shape:
+Links are built from `CORE_PUBLIC_BASE_URL`, not from the request, so a message queued by a
+job carries the same link a handler would have written:
 
 ```
-https://app.myota.example/v1/auth/verify?t=<token>
+https://<participant origin>/verify?token=<token>
+https://<participant origin>/reset?token=<token>
+https://<participant origin>/email/confirm?token=<token>
+https://<participant origin>/email/cancel?token=<token>
 ```
 
-The token is in the query string because it is clicked from a mail client. It is
-never logged: the access log records the path only, and the referrer policy is
-`no-referrer` so it does not leak to third parties.
+The token is in the query string because it is clicked from a mail client. It is never
+logged: the access log records the path, the templates never put a token in a subject line,
+and the participant app serves `Referrer-Policy: no-referrer` so it does not leak onward.
 
 ## Registration and activation
 
 ```
-POST /v1/auth/register      { email, displayName, password, participationType }
-  → 202 { message: "Check your inbox to finish setting up your account." }
+POST /v1/auth/register            { email, displayName, password, participationType, callsign? }
+  → 202 { accountId, status: "pending" }        the id is random, on both paths
 
-GET  /v1/auth/verify?t=…    → 303 to the participant app, session issued
-POST /v1/auth/register/resend  { email }
-  → 202, same body whether or not the address is known
+POST /v1/auth/verify-email        { token }
+  → 200 { email, status: "active", verifiedAt }
+
+POST /v1/auth/verification/resend { email }
+  → 202 { accepted: true }                      same body whether or not the address is known
 ```
 
 The account is created immediately but is **not usable** until verified.
 
-| State | `account.status` | Can log in |
+| State | `account.status` | Can sign in |
 | --- | --- | --- |
-| Registered, unverified | `pending` | no |
+| Registered, unverified | `pending` | no — `403`, `#email-unverified` |
 | Verified | `active` | yes |
 | Closed | `closed` | no |
 
 Rules:
 
-- **Login on an unverified account returns `403` with `type=…#email-unverified`,
-  not `401`.** The response is deliberately distinguishable, because a user who
-  cannot log in needs to know to check their mail. This trades a small amount of
-  enumeration surface for a large amount of support load, and the enumeration is
-  already available from the registration endpoint's behaviour.
-- **Resend is rate limited to 3 per hour per account** and 5 per hour per IP, and
-  always returns the same body. It does not reveal whether the address exists.
-- **An unverified account is swept after 7 days.** The address is released, so
-  someone who mistyped their address is not permanently blocked from registering.
+- **Sign-in on an unverified account is `403` with `type=…#email-unverified`, not `401`.**
+  A person who cannot sign in needs to know to check their mail; the response is
+  deliberately distinguishable. The enumeration this admits is already admitted by
+  registration's timing, and the alternative is a support ticket per mistyped address.
+- **Resend is rate limited to 3 per hour per account and 5 per hour per client**, and always
+  answers the same way.
+- **Registration hashes the password on both paths**, including the one where the address
+  already exists. Argon2 is the dominant cost in the handler; a path that skips it is a path
+  that answers in a millisecond and enumerates accounts to a stopwatch.
+- **A duplicate registration writes an audit event, not an account.**
+  `auth.registration_duplicate` is the signal an operator watches for a stuffing run;
+  nothing about it reaches the client.
 
 ### Why verification is required at all
 
-It is the only proof that the person registering controls the address. Without it,
-anyone can register with someone else's address, and every notification — including
-a later password reset — goes to a stranger.
+It is the only proof that the person registering controls the address. Without it, anyone can
+register with someone else's address, and every later notification — including a password
+reset — goes to a stranger.
 
 ## Password recovery
 
 ```
-POST /v1/auth/recovery/request  { email }
-  → 202 { message: "If that address has an account, a link is on its way." }
+POST /v1/auth/password/forgot  { email }
+  → 202 { accepted: true }
 
-POST /v1/auth/recovery/reset    { token, newPassword }
+POST /v1/auth/password/reset   { token, password }
   → 204
 ```
 
-**Request is always identical in body, status, and timing** whether or not the
-address exists. The timing part is real work: the handler performs the token
-insert and mail enqueue on a miss too, into a discard path, so the fast path is not
-detectably faster. Without that, an attacker enumerates accounts with a
-stopwatch.
+**Both answers are identical in body and status** whether or not the address has an account.
+The work is not exactly equal — the known path issues a token and queues a message, the
+unknown path does none of it — and the design document's "a token row on the miss path" was
+not implementable: `verification_token.account_id` is a foreign key. Equal work is provided
+where it costs anything measurable, which is the password hash and the network; the extra
+insert is not a stopwatch signal, and the alternative was bending the schema around a
+conceit.
 
 | Property | Value |
 | --- | --- |
-| Token lifetime | 30 min |
-| Rate limit | 3 per hour per address, 5 per hour per IP |
-| On success | password changed, **all sessions revoked** except none — every session dies |
+| Token lifetime | 2 h |
+| Rate limit | 3 per hour per account, 5 per hour per client |
+| On success | password changed, **every session revoked**, `auth.password_reset` recorded |
 | Reuse | single use; issuing invalidates prior reset tokens |
 
-Revoking every session is deliberate. A password reset usually means the password
-was compromised or forgotten; leaving an attacker's existing session alive defeats
-the point. The user re-authenticates, which is one extra step and the correct
-default.
+Revoking every session is deliberate. A reset usually means the password was compromised or
+forgotten; leaving another device signed in answers the wrong question. A reset also unlocks
+the account (`failed_attempts = 0`, `locked_until = NULL`), because the person who proved
+control of the mailbox is the person the lock was protecting.
 
-Changing a password from a *logged-in* session is a different operation —
-`PUT /v1/me/password` — which requires the current password and revokes all
-sessions except the current one. Two flows, two threat models.
+## Address change
 
-## Email change
-
-The legacy implementation had no email-change flow. That was a gap, not a
-simplification: without it, a participant whose address changes has to abandon
-their account and their activation history.
-
-**Changing an address requires confirming both sides.** Two tokens, two emails,
-one transaction.
+**Changing an address requires confirming both sides.** Two tokens, two emails, one
+transaction — and the tokens are bound to *different addresses*, which is what makes the
+cancellation meaningful.
 
 ```
-POST /v1/me/email/change   { newEmail, currentPassword }
+POST /v1/auth/email/change          { newEmail, password }      (session required)
   → 202
 
-  Email A (to the OLD address): "Your address is being changed to n•••@example.com.
-                                 If this was not you, click here to cancel."
-  Email B (to the NEW address): "Confirm this address. <link>"
+  to the OLD address: email-change-notice.v1   "…changing to n•••@example.com; cancel"
+  to the NEW address: email-change-confirm.v1  "confirm this address: <link>"
 
-POST /v1/me/email/confirm  { token }
-  → 204, address changed
+POST /v1/auth/email/change/confirm  { token }   from the new address → 200
+POST /v1/auth/email/change/cancel   { token }   from the old address → 204
 ```
 
 Rules:
 
-- **`currentPassword` is required.** Changing the address is an account-takeover
-  primitive; knowing the new address is not authorization.
-- **The old address is always notified**, immediately, with a one-click cancel. If
-  the change was not requested by the owner, they learn about it while it is still
-  reversible.
-- **The change does not take effect until the new address confirms.** Until then
-  the account keeps its old address and remains fully usable.
-- **Confirming revokes the cancel window.** The old-address notice carries a token
-  valid for the same 2 h; redeeming it after confirmation is rejected.
-- **Rate limited to 1 request per 24 h per account**, which makes the flow useless
-  for harassment of a third party's address.
-- **The `email` column on any outstanding token is re-checked.** A reset token
-  issued to the old address cannot be redeemed after the change lands.
-
-An admin editing an address directly (support case) sets
-`email_verified = false` and issues a verification email, rather than silently
-marking it verified.
+- **The current password is required.** Changing the address is an account-takeover
+  primitive; a stolen session alone must not be able to move an account to another mailbox.
+- **The old address is told immediately**, with a one-click cancel.
+- **The change does not take effect until the new address confirms.** Until then the account
+  keeps its old address and stays fully usable.
+- **Confirmation kills the cancellation, and cancellation kills the confirmation.** Both
+  paths mark every open `change_email` token for the account as used, so neither can be
+  replayed after the other has landed.
+- **A reset token issued to the old address stops working the moment the address moves.**
+  `reset` compares the token's address with the account's current one.
+- **The address is not echoed in the refusal** when a token is presented for the wrong
+  address: the holder of a token is not necessarily the holder of the mailbox it was sent to.
 
 ## Deliverability
 
-The system sends password resets. If those land in spam, users cannot recover
-accounts — this is an availability concern, not a nicety.
+The system sends password resets. If those land in spam, people cannot recover accounts —
+this is an availability concern, not a nicety.
 
 | Requirement | Value |
 | --- | --- |
-| Sender domain | dedicated subdomain, e.g. `mail.myota.example` |
-| SPF | `v=spf1 include:<provider> -all` |
-| DKIM | 2048-bit, rotated yearly, key published by the provider |
-| DMARC | `p=quarantine` initially, `p=reject` once reports are clean |
-| From address | `no-reply@mail.myota.example`, with a `Reply-To` that reaches a human |
-| Bounce handling | provider webhook → `notification_bounce` → address marked `undeliverable` |
+| Sender | `CORE_MAIL_FROM`, `CORE_MAIL_FROM_NAME` — one address per environment |
+| SPF / DKIM / DMARC | owned by whoever runs the relay; the platform sets only the envelope |
+| Bounce handling | a hard bounce inserts `email_suppression` (`reason = hard_bounce`) |
+| Suppressed address | the worker marks the notification `suppressed` and writes no message |
+| Soft bounce | retried on the job's backoff |
 
-A hard bounce (5xx) marks the address undeliverable and suppresses further mail to
-it, but does **not** close the account: the person may still log in. A soft bounce
-is retried through the normal job backoff.
-
-Suppressed addresses surface in the admin console, so an operator can see "14
-accounts are unreachable" rather than discovering it from a support ticket.
+A suppressed address does not close the account: the person may still sign in. Suppression is
+released, never deleted, so the history survives.
 
 ## Templates
 
-Templates live in `core`, versioned in code, and are referenced by id:
+Templates live in `core` (`apps/core/src/email.rs`), versioned in code, referenced by id, and
+allowlisted — `notification.template` is an id, and `queue_email` refuses anything not in the
+list before a row is written.
 
-```
-notification.template = 'participant-email-verification.v1'
-```
-
-| Template | Purpose |
-| --- | --- |
-| `account-verify.v1` | registration activation |
-| `account-welcome.v1` | sent after verification succeeds |
-| `password-reset.v1` | recovery link |
-| `email-change-confirm.v1` | to the new address |
-| `email-change-notice.v1` | to the old address, with a cancel link |
-| `password-changed.v1` | security notice, no link |
-| `account-closed.v1` | confirmation |
+| Template | Purpose | Has a link |
+| --- | --- | --- |
+| `account-verify.v1` | registration activation | yes |
+| `account-welcome.v1` | after the address is confirmed | no |
+| `password-reset.v1` | recovery link | yes |
+| `password-changed.v1` | security notice after a reset | no |
+| `email-change-confirm.v1` | to the new address | yes |
+| `email-change-notice.v1` | to the old address, with a cancel link | yes |
 
 Rules:
 
-- **A template is an allowlisted id, not a string from the request.** The caller
-  supplies a template id and a payload; it cannot inject arbitrary body text.
-  Otherwise the notification system is an open relay.
-- **Payload values are escaped per channel.** The same template renders to email
-  and (later) to in-app; escaping is the renderer's job, not the caller's.
-- **Every template has a plain-text part.** Not a preference — a multipart
-  alternative measurably improves deliverability.
-- **No token in a template that is not a link template.** A security notice never
-  contains a clickable action, so it cannot be used as a phishing template.
-- **Version suffix on the id**, so a change is a new id and old queued messages
-  still render with the template they were queued for.
+- **Payload values are escaped per channel.** The same template renders to email and (later)
+  to in-app; escaping is the renderer's job, not the caller's.
+- **Every template has a plain-text part.** A multipart alternative measurably improves
+  deliverability.
+- **No token in a subject line.** A subject is quoted in replies, previews and support
+  tickets; the test suite asserts a rendered subject contains no digit at all.
+- **A notice template carries no action but its own cancel.** A security notice cannot be
+  repurposed as a phishing template.
+- **Version suffix on the id**, so a change is a new id and queued messages still render with
+  the template they were queued for.
 
 ## Notification ledger
 
@@ -279,48 +291,46 @@ One table for every message the platform sends, not just email.
 
 ```
 notification
-  id             uuid PK
-  account_id     uuid FK
-  template       text        allowlisted id
-  channel        text        email | in_app
-  payload        jsonb       template variables
-  status         text        queued | sending | delivered | failed | dead | suppressed
-  attempts       int
-  provider_id    text        the SMTP/provider message id, for bounce correlation
-  created_at     timestamptz
-  sent_at        timestamptz
-  failure_reason text
+  id, account_id, template, channel (email | in_app), payload jsonb,
+  status (queued | sending | delivered | failed | dead | suppressed),
+  attempts (0–8), provider_id, failure_reason, created_at, sent_at, read_at, updated_at
 ```
 
-The legacy system had four email tables plus two activity-notification tables for
-this. One ledger, one attempt counter, one dead state.
+`notification_delivery_attempt` records each attempt with its outcome
+(`accepted | transient_failure | permanent_failure`) and the transport's answer, unique per
+`(notification_id, attempt)` — so a retried job cannot write the same attempt twice.
 
 ## Security properties, stated as tests
 
+Each row is a test in `apps/core/tests/participant_auth_flow.rs`, driven through the real
+router and a real database, with the real worker writing the message the test then clicks.
+
 | Property | Test |
 | --- | --- |
-| Registration does not reveal whether an address exists | identical status, body and timing for new and existing addresses |
-| Recovery request does not enumerate | as above, including a token row written on the miss path |
-| A verification token cannot reset a password | present a `verify_email` token to `/recovery/reset`, expect 400 |
-| A token cannot be redeemed twice | redeem, then redeem again, expect 400 |
-| A token cannot be used from a different address | change email, then present the old reset token, expect 400 |
-| Resend invalidates the previous link | request twice, use the first, expect 400 |
-| Password reset kills sessions | log in on two devices, reset, assert both 401 |
-| Email change needs the password | submit without `currentPassword`, expect 400 |
-| Email change notifies the old address | assert an outbound `email-change-notice.v1` was queued |
-| Old-address cancel works after confirmation is rejected | confirm, then redeem the cancel token, expect 400 |
-| No token is logged | grep the access log fixture for the token, expect none |
+| Registration does not reveal whether an address exists | `registration_answers_the_same_way_for_a_known_and_an_unknown_address` |
+| Recovery does not enumerate | `recovery_answers_identically_for_a_known_and_an_unknown_address` |
+| A verification token cannot reset a password | `a_verification_link_is_refused_where_a_reset_link_is_expected` |
+| A reset token cannot confirm an address | `a_reset_link_is_refused_where_a_verification_link_is_expected` |
+| Resend invalidates the previous link | `resending_supersedes_the_link_it_replaces` |
+| A reset kills every session | `resetting_the_password_ends_every_session` |
+| A token cannot be used from a different address | `a_link_for_the_old_address_stops_working_once_the_address_changes` |
+| The old address can cancel, and cancellation kills the confirmation | `the_old_address_can_cancel_an_address_change_with_its_notice` |
+| A suppressed address receives nothing | `a_suppressed_address_is_never_written_to_the_maildrop` |
+| The transport is recorded in the ledger | `the_worker_records_the_delivery_in_the_ledger` |
+| No token in a subject | `a_message_never_puts_its_token_in_the_subject` |
+
+The access log is a second, different check: `core` logs the path and never the query, and
+grepping a captured log for a token is part of the deploy smoke test rather than a unit test
+— the log is the artefact, and a fixture that asserts about a string is not the log.
 
 ## What is deliberately not here
 
-- **No OIDC or social login.** Mentioned in the non-goals; a single provider hook
-  exists but is disabled. It would add a second identity path with its own
-  recovery story.
-- **No SMS.** Not a recovery channel this platform will support: phone numbers
-  are more expensive to verify than addresses and are worse for enumeration
+- **No OIDC or social login.** A second identity path with its own recovery story.
+- **No SMS.** Phone numbers cost more to verify than addresses and are worse for enumeration
   resistance.
-- **No magic-link login.** A useful feature, but it makes every email a login
-  credential, which changes the threat model of the whole notification system.
-  Worth an ADR if it is ever wanted.
-- **No in-app notification UI yet.** `channel = in_app` exists in the ledger so the
-  data model does not need to change when it arrives.
+- **No magic-link sign-in.** It makes every email a login credential, which changes the
+  threat model of the whole notification system. Worth an ADR if it is ever wanted.
+- **No in-app notification UI yet.** `channel = in_app` exists in the ledger so the data
+  model does not need to change when it arrives.
+- **No automatic re-verification on bounce.** A bounce suppresses the address and surfaces it
+  in the console; it does not silently lock the account.

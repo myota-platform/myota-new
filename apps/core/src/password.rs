@@ -128,3 +128,104 @@ mod tests {
         assert!(!verify_against_dummy(""));
     }
 }
+
+/// Passwords that are long enough and still among the first guessed.
+///
+/// A short, explicit list rather than a breach-corpus digest: the full list is tens of
+/// millions of entries and belongs in a service, not in a binary. These are the ones a
+/// person reaches for when a form says "at least twelve characters", and refusing them costs
+/// nothing.
+const COMMON: &[&str] = &[
+    "password1234",
+    "password12345",
+    "passw0rd1234",
+    "letmein12345",
+    "qwertyuiop12",
+    "qwerty123456",
+    "123456789012",
+    "1234567890123",
+    "administrator",
+    "iloveyou1234",
+    "welcome12345",
+    "changeme1234",
+    "myota1234567",
+    "football1234",
+    "baseball1234",
+    "sunshine1234",
+    "princess1234",
+    "dragon123456",
+    "monkey123456",
+    "trustno12345",
+];
+
+/// The shortest password this platform accepts.
+pub const MIN_LENGTH: usize = 12;
+/// The longest, which is also the most an Argon2 verify should be asked to read.
+pub const MAX_LENGTH: usize = 256;
+
+/// Checks a password against the policy, returning a sentence a person can act on.
+///
+/// Length over composition, as the contract says: a passphrase of four words is stronger
+/// and easier to type than a ten-character puzzle. The rules here are the ones that make
+/// length mean something — a minimum, a ceiling, and a refusal of the handful of long
+/// passwords that are at the top of every guessing list.
+pub fn check_strength(password: &str) -> Result<(), String> {
+    let length = password.chars().count();
+    if length < MIN_LENGTH {
+        return Err(format!(
+            "A password needs at least {MIN_LENGTH} characters; this one has {length}."
+        ));
+    }
+    if length > MAX_LENGTH {
+        return Err(format!(
+            "A password may be at most {MAX_LENGTH} characters."
+        ));
+    }
+    let lowered = password.to_lowercase();
+    if COMMON.contains(&lowered.as_str()) {
+        return Err(
+            "That password is among the first guessed. Choose something only you would pick."
+                .to_string(),
+        );
+    }
+    // One character repeated is long and weak at once.
+    let mut characters = password.chars();
+    if let Some(first) = characters.next() {
+        if characters.all(|character| character == first) {
+            return Err("A password of one repeated character is not a password.".to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_password_is_refused_by_length() {
+        let error = check_strength("short").expect_err("refused");
+        assert!(error.contains("at least 12"), "{error}");
+    }
+
+    #[test]
+    fn a_long_common_password_is_refused_even_though_it_is_long() {
+        assert!(check_strength("Password1234").is_err());
+        assert!(check_strength("qwertyuiop12").is_err());
+    }
+
+    #[test]
+    fn a_passphrase_is_accepted() {
+        assert_eq!(check_strength("correct horse battery staple"), Ok(()));
+    }
+
+    #[test]
+    fn one_repeated_character_is_refused() {
+        assert!(check_strength("aaaaaaaaaaaaaa").is_err());
+    }
+
+    #[test]
+    fn a_password_over_the_ceiling_is_refused() {
+        assert!(check_strength(&"a".repeat(MAX_LENGTH + 1)).is_err());
+    }
+}
