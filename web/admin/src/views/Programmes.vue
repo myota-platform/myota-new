@@ -223,6 +223,32 @@ async function replaceCategories(next) {
   if (done) await reloadSelected()
 }
 
+/**
+ * Changes which category a submission defaults to.
+ *
+ * Only a draft programme can: the default is part of what an issued award cites, so a live
+ * programme's is frozen. The control is only drawn for a draft for that reason.
+ *
+ * It exists because removing the default category is refused — the programme would be left
+ * with a default it no longer accepts — so without this, the refusal's advice ("choose
+ * another default first") would be an instruction the screen could not carry out.
+ */
+async function setDefaultCategory(code) {
+  if (!code || code === defaultCategoryCode.value) return
+  categories.error = null
+  categories.busy = true
+  const done = await reauth.run(
+    () =>
+      api(`/v1/admin/programmes/${detail.programme.id}`, {
+        method: 'PATCH',
+        body: { defaultEntityType: code },
+      }),
+    `Making ${code} the default category of ${detail.programme.name}`,
+  )
+  categories.busy = false
+  if (done) await reloadSelected()
+}
+
 async function createContent() {
   contentForm.error = null
   contentForm.busy = true
@@ -508,11 +534,40 @@ onMounted(() => load())
                         <p v-if="categories.error" class="alert" role="alert" style="margin: 10px 0 0">
                           {{ categories.error }}
                         </p>
+                        <div
+                          v-if="detail.programme?.status === 'draft'"
+                          style="display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap"
+                        >
+                          <label for="default-category" style="font-size: 13px; font-weight: 620">
+                            Default category
+                          </label>
+                          <select
+                            id="default-category"
+                            class="sel"
+                            :value="defaultCategoryCode"
+                            :disabled="categories.busy"
+                            style="width: 240px"
+                            @change="setDefaultCategory($event.target.value)"
+                          >
+                            <option
+                              v-for="entry in acceptedCategories"
+                              :key="entry.code"
+                              :value="entry.code"
+                            >
+                              {{ entry.label }} ({{ entry.code }})
+                            </option>
+                          </select>
+                        </div>
+                        <p v-else class="tiny" style="margin: 14px 0 0">
+                          The default category is fixed once a programme is live: awards already
+                          issued cite the programme as it was.
+                        </p>
                         <p class="tiny" style="margin: 12px 0 0">
                           A category removed here stops being valid for <em>new</em> entities;
                           the ones already carrying it keep it. The default category cannot be
-                          removed. The list is the vocabulary this installation knows — the
-                          managed catalogue (A9, #38) will replace it.
+                          removed until another is made the default. The list is the vocabulary
+                          this installation knows — the managed catalogue (A9, #38) will
+                          replace it.
                         </p>
                       </div>
 

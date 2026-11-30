@@ -50,6 +50,10 @@ beforeEach(() => {
       programme = { ...programme, entityTypes: options.body.entityTypes }
       return programme
     }
+    if (path === `/v1/admin/programmes/${programme.id}` && options.method === 'PATCH') {
+      programme = { ...programme, ...options.body }
+      return programme
+    }
     throw new Error(`unexpected request: ${options.method ?? 'GET'} ${path}`)
   })
 })
@@ -119,5 +123,33 @@ describe('Programmes', () => {
       'Choose a category…',
       'Park (park)',
     ])
+  })
+
+  it('changes the default category by patching the programme, so the old default can go', async () => {
+    programme = {
+      ...programme,
+      entityTypes: [SUMMIT, { code: 'region', label: 'Region' }],
+    }
+    const wrapper = await openTheProgramme()
+
+    await wrapper.find('#default-category').setValue('region')
+    await flushPromises()
+
+    const patch = api.mock.calls.find(
+      ([path, options]) => path === `/v1/admin/programmes/${programme.id}` && options?.method === 'PATCH',
+    )
+    expect(patch).toBeDefined()
+    expect(patch[1].body).toEqual({ defaultEntityType: 'region' })
+
+    // The category that was the default can now be removed: the refusal moved with it.
+    expect(wrapper.find('button[aria-label="Remove Summit"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('button[aria-label="Remove Region"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('does not offer a default change on a live programme', async () => {
+    programme = { ...programme, status: 'active' }
+    const wrapper = await openTheProgramme()
+    expect(wrapper.find('#default-category').exists()).toBe(false)
+    expect(wrapper.text()).toContain('The default category is fixed once a programme is live')
   })
 })
