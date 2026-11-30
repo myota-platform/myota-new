@@ -135,7 +135,15 @@ https://<participant origin>/email/cancel?token=<token>
 
 The token is in the query string because it is clicked from a mail client. It is never
 logged: the access log records the path, the templates never put a token in a subject line,
-and the participant app serves `Referrer-Policy: no-referrer` so it does not leak onward.
+and the participant app serves `Referrer-Policy: strict-origin` so it does not leak onward —
+that policy sends only the origin (never a path or a query) on any request, so a token in a URL
+cannot appear in a `Referer` header, to this app's own gateway or to anyone else.
+
+It was `no-referrer` until P8/A14, which gave the same protection and broke the map: the
+OpenStreetMap tile policy requires a `Referer` from web pages, and a policy that strips it gets
+a placeholder image reading "403 Access blocked" instead of tiles. `strict-origin` is the
+tightest policy that satisfies both; `tools/check_referrer.py` fails the build if it is relaxed
+or made stricter again.
 
 ## Registration and activation
 

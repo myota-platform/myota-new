@@ -102,6 +102,14 @@ Gains:
 - **A third-party dependency in the request path**, with a usage policy to respect and a
   failure mode (tiles blocked, or the provider down) that leaves a usable but empty map. The
   attribution is not decoration; it is the licence.
+- **The policy reaches into our own headers.** The tile server requires a `Referer` from web
+  pages and answers a client that strips it with a `200` whose body reads "403 Access blocked" —
+  a placeholder image, so nothing errors and the map simply has no map on it. Both apps served
+  `Referrer-Policy: no-referrer` (chosen for the email-token URLs) and were blocked for it
+  until P8/A14; they now serve `strict-origin`, and `tools/check_referrer.py` fails the build on
+  either a policy that strips the Referer or one that sends more than the origin. This is the
+  general shape of the cost: **a tile policy can constrain a header that has nothing to do with
+  maps**, and the constraint is invisible in every test that only checks that an image decoded.
 - **~45 KB gzipped per user who opens a map**, plus a tile request per pan. The code splitting
   bounds who pays it; nothing bounds the tile traffic except `maxZoom` and the user's patience.
 - **A CSP edit that must travel with the tile edit.** The check makes the pair mandatory, but a
@@ -114,6 +122,12 @@ Gains:
 
 ## Verification
 
+- `tools/check_referrer.py` and `tools/test_check_referrer.py`: both apps serve a policy that
+  sends the origin cross-origin and nothing more, and the test refuses `no-referrer` — the
+  value that was actually deployed and blocked — by name.
+- Both live smokes assert that no tile response carries an `x-blocked` header, which is the
+  signal the tile server puts on a placeholder; asserting that an image decoded is not enough,
+  because the placeholder decodes.
 - `web/participant/src/mapTiles.test.js` and `web/admin/src/mapGeometry.test.js`: the tile file
   is the source of the configuration, the URL is a Leaflet template, the zoom ceiling is within
   the server's, the attribution names OpenStreetMap, and a GeoJSON point becomes `[lat, lon]`.

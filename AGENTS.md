@@ -315,6 +315,14 @@ palette or overrides a token.
   error ([ADR-0019](docs/decisions/0019-the-basemap-is-leaflet-over-tiles.md)). Map
   markers are real `<button>`s — Leaflet's own are not focusable — and a mapping library
   is code-split so a sign-in screen never downloads it.
+- **A tile policy constrains headers that have nothing to do with maps.** The OpenStreetMap
+  tile server requires a `Referer` from web pages and answers a client that strips it with a
+  `200` whose body is a placeholder reading "403 Access blocked" — no error, an empty map.
+  Both apps therefore serve `Referrer-Policy: strict-origin`, never `no-referrer`, and
+  `tools/check_referrer.py` fails the build on a policy that would either strip the Referer
+  from a cross-origin https request or send more than the origin. A map test asserts that a
+  tile response carries no `x-blocked` header; asserting that an image decoded is not enough,
+  because the placeholder is a valid image.
 - **The visual grammar, stated so it can be checked:**
   - **no container borders** — cards, panels and controls separate by surface and
     radius, and sit apart by shadow. A 1 px `var(--line)` hairline is allowed

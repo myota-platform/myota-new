@@ -109,6 +109,8 @@ checks-static:
 	@for check in $(PYTHON_CHECKS); do \
 	  echo "==> $$check"; python3 "$$check" || exit 1; \
 	done
+	@echo "==> tools/test_check_referrer.py"
+	@python3 tools/test_check_referrer.py
 	@if [ -d web/admin ]; then echo "==> design system (web/admin)"; python3 tools/check_design_system.py web/admin; fi
 	@if [ -d web/participant ]; then echo "==> design system (web/participant)"; python3 tools/check_design_system.py web/participant; fi
 	@echo "==> tools/provision_silo.py --check"
