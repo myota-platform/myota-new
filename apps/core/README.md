@@ -153,7 +153,7 @@ Prerequisites, in order — the tool writes to tables the migration creates and 
 role from the catalogue the baseline seeds:
 
 1. the namespace and its Secrets (`myota-core-db-credentials`, `myota-core-signing`);
-2. the databases, via the migration Job (`kubectl -n myota-test get job myota-migrate`);
+2. the databases, via the migration Job (`kubectl -n myota-test get job -l app.kubernetes.io/part-of=myota`);
 3. `core` running and ready, because the tool connects to the pooler.
 
 `A2` adds the admin-management endpoints; this tool remains the bootstrap, because the

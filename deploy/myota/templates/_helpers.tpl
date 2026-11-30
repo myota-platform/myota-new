@@ -98,3 +98,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - name: GEODATA_LOG_LEVEL
   value: {{ $geo.logLevel | default "info" | quote }}
 {{- end }}
+
+{{- /* A digest of every migration file, so a changed DDL produces a new Job name. */ -}}
+{{- define "myota.migrationsChecksum" -}}
+{{- $sum := "" -}}
+{{- range $path, $_ := .Files.Glob "db/**/*.sql" -}}
+{{- $sum = printf "%s%s" $sum ($.Files.Get $path) -}}
+{{- end -}}
+{{- $sum | sha256sum | trunc 12 -}}
+{{- end }}

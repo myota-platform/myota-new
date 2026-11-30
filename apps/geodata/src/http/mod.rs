@@ -70,9 +70,9 @@ impl AppState {
     pub fn storage(&self) -> Result<&Arc<s3::Client>, Problem> {
         self.storage.as_ref().ok_or_else(|| {
             Problem::new(
-                ProblemType::Internal,
+                ProblemType::Unavailable,
                 "Object storage is not configured for this deployment, so an upload cannot \
-                 be accepted. An operator can set the S3 keys on this service.",
+                 be accepted. An operator can apply the `s3-credentials` Secret.",
             )
         })
     }

@@ -31,6 +31,10 @@ pub enum ProblemType {
     Unprocessable,
     /// A declared size over the ceiling.
     PayloadTooLarge,
+    /// A dependency this deployment needs is not configured or not reachable — object
+    /// storage with no credential, for instance. Distinct from `Internal`: the service is
+    /// working, and an operator has something to apply.
+    Unavailable,
     /// This service failed. Should be rare enough to be a bug report.
     Internal,
 }
@@ -48,6 +52,7 @@ impl ProblemType {
             Self::Conflict => "about:blank#conflict",
             Self::Unprocessable => "about:blank#unprocessable",
             Self::PayloadTooLarge => "about:blank#upload-too-large",
+            Self::Unavailable => "about:blank#unavailable",
             Self::Internal => "about:blank#internal",
         }
     }
@@ -63,6 +68,7 @@ impl ProblemType {
             Self::Conflict => StatusCode::CONFLICT,
             Self::Unprocessable => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -78,6 +84,7 @@ impl ProblemType {
             Self::Conflict => "Conflict",
             Self::Unprocessable => "Cannot be carried out",
             Self::PayloadTooLarge => "Upload exceeds the ceiling",
+            Self::Unavailable => "A dependency is not available",
             Self::Internal => "Internal error",
         }
     }

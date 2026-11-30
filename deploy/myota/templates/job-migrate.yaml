@@ -17,7 +17,12 @@ one.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ .Release.Name }}-migrate
+  # The checksum is what makes a DDL change actually run. A Job's spec is immutable and an
+  # upgrade leaves a completed same-named Job alone, so a chart whose baselines changed
+  # would ship a migration nobody applied — which is exactly what happened once. A new name
+  # is a new Job; `ttlSecondsAfterFinished` removes the old one, and the hook-delete policy
+  # covers a re-run of the same digest.
+  name: {{ .Release.Name }}-migrate-{{ include "myota.migrationsChecksum" . }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "myota.labels" . | nindent 4 }}

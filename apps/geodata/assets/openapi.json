@@ -1564,6 +1564,22 @@
           "403": {
             "$ref": "../shared/components.yaml#/components/responses/ProblemForbidden"
           },
+          "503": {
+            "description": "Object storage is not configured for this deployment — the `s3-credentials` Secret has no access key. The service is running and the catalogue is readable; an upload cannot be accepted until an operator applies it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "../shared/components.yaml#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank#unavailable",
+                  "title": "A dependency is not available",
+                  "status": 503,
+                  "detail": "Object storage is not configured for this deployment, so an upload cannot be accepted. An operator can apply the `s3-credentials` Secret."
+                }
+              }
+            }
+          },
           "413": {
             "description": "The declared size exceeds the import ceiling.",
             "content": {
