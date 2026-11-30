@@ -48,6 +48,77 @@ textarea:focus-visible,
   color: var(--ink-2);
 }
 
+/* ---- components the screens share -------------------------------------------- */
+
+/* These were defined in a `<style scoped>` block on **one** screen, which meant the other
+   screens using the same markup got an unstyled span or a browser-default button: status
+   chips rendered as text run together, and Geodata's section tabs as grey boxes. A
+   component the whole console uses belongs in the console's stylesheet, not in whichever
+   screen happened to need it first. */
+
+/* A status chip: `badge badge-active` and friends. */
+.badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.badge-active {
+  background: var(--sage-soft);
+  color: #2f4a2c;
+}
+.badge-blocked {
+  background: var(--clay-soft);
+  color: #6d2f14;
+}
+.badge-suspended {
+  background: var(--ochre-soft);
+  color: #6a4a10;
+}
+.badge-idle {
+  background: var(--sand-2);
+  color: var(--ink-2);
+}
+
+/* Section tabs: `<nav class="tabs"><button :aria-current="…">`. */
+.tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button {
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 620;
+  background: none;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 10px 10px 0 0;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.tabs button[aria-current='page'] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 -2px 0 var(--clay-ink) inset;
+}
+
+/* The design system styles `.inp` for inputs and not for textareas; a markdown box with
+   the browser's default border next to a styled input is the kind of mismatch the design
+   rules exist to prevent. */
+textarea {
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--card);
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-ctl);
+  padding: 10px 12px;
+  resize: vertical;
+}
+
 /* ---- application layout ------------------------------------------------------ */
 
 .page-narrow {
@@ -102,10 +173,16 @@ textarea:focus-visible,
   color: #fff;
   cursor: pointer;
 }
-.btn[disabled] {
+.btn[disabled],
+.go[disabled] {
   opacity: 0.55;
-  cursor: progress;
+  cursor: not-allowed;
+  box-shadow: none;
 }
+/* `cursor: progress` was the first version and it was wrong for the common case: most
+   disabled buttons are refusing, not working — "Publish the run" while a match is
+   undecided. A busy button says so in its label ("Publishing…", "Saving…"), which is
+   what a person reads anyway. */
 .btn-ghost {
   background: var(--sand-2);
   color: var(--ink);
