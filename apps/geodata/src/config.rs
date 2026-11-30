@@ -35,8 +35,11 @@ pub struct Config {
     pub issuer: String,
     /// How long a fetched JWKS is trusted before it is fetched again.
     pub jwks_ttl: Duration,
-    /// The S3 configuration, when it is present.
+    /// The S3 configuration, when it is complete.
     pub storage: Option<StorageConfig>,
+    /// Why storage is configured and unusable, when it is — logged at startup so an
+    /// operator sees the missing Secret rather than a 503 they have to interpret.
+    pub storage_problem: Option<String>,
     /// `info`, `debug`, …
     pub log_level: String,
 }
@@ -58,6 +61,7 @@ impl fmt::Debug for Config {
             .field("issuer", &self.issuer)
             .field("jwks_ttl", &self.jwks_ttl)
             .field("storage", &self.storage)
+            .field("storage_problem", &self.storage_problem)
             .field("log_level", &self.log_level)
             .finish()
     }
@@ -145,7 +149,7 @@ impl Config {
             ),
         };
 
-        let storage = StorageConfig::from_lookup(&lookup)?;
+        let (storage, storage_problem) = StorageConfig::from_lookup(&lookup)?;
 
         Ok(Self {
             listen_addr: get("GEODATA_LISTEN_ADDR").unwrap_or_else(|| "0.0.0.0:8080".to_string()),
@@ -156,6 +160,7 @@ impl Config {
             issuer: get("GEODATA_TOKEN_ISSUER").unwrap_or_else(|| "myota-core".to_string()),
             jwks_ttl: Duration::from_secs(parse_u64(&lookup, "GEODATA_JWKS_TTL_SECONDS", 300)?),
             storage,
+            storage_problem,
             log_level: get("GEODATA_LOG_LEVEL").unwrap_or_else(|| "info".to_string()),
         })
     }
@@ -169,32 +174,57 @@ impl Config {
 }
 
 impl StorageConfig {
-    fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
+    /// Reads the storage configuration.
+    ///
+    /// Returns `(None, None)` when nothing is configured, `(Some(..), None)` when it is
+    /// complete, and `(None, Some(reason))` when the endpoint is set and the credential is
+    /// not. The third case is a deployment that has not applied `s3-credentials` yet: it
+    /// starts, serves the catalogue and the review screens, and refuses an upload with a
+    /// sentence naming what is missing. Crashing would take the whole catalogue down for a
+    /// credential the catalogue does not use.
+    fn from_lookup(
+        lookup: &impl Fn(&str) -> Option<String>,
+    ) -> Result<(Option<Self>, Option<String>), ConfigError> {
         let get = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
 
         // All or nothing: a half-configured client is a client that signs for one host and
         // reads from another, which fails as `SignatureDoesNotMatch` somewhere far from the
         // configuration that caused it.
         let Some(endpoint) = get("GEODATA_S3_ENDPOINT") else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let required = |name: &'static str| get(name).ok_or(ConfigError::Missing(name));
 
-        Ok(Some(Self {
-            endpoint: endpoint.trim_end_matches('/').to_string(),
-            signing_endpoint: required("GEODATA_S3_SIGNING_ENDPOINT")?
-                .trim_end_matches('/')
-                .to_string(),
-            region: get("GEODATA_S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
-            imports_bucket: required("GEODATA_S3_BUCKET_IMPORTS")?,
-            access_key: required("GEODATA_S3_ACCESS_KEY")?,
-            secret_key: required("GEODATA_S3_SECRET_KEY")?,
-            presign_ttl: Duration::from_secs(parse_u64(
-                lookup,
-                "GEODATA_S3_PRESIGN_TTL_SECONDS",
-                900,
-            )?),
-        }))
+        if get("GEODATA_S3_ACCESS_KEY").is_none() || get("GEODATA_S3_SECRET_KEY").is_none() {
+            return Ok((
+                None,
+                Some(
+                    "object storage is configured without a credential: the `s3-credentials` \
+                     Secret is missing its `access-key` or `secret-key`. Uploads are refused \
+                     until it is applied."
+                        .to_string(),
+                ),
+            ));
+        }
+
+        Ok((
+            Some(Self {
+                endpoint: endpoint.trim_end_matches('/').to_string(),
+                signing_endpoint: required("GEODATA_S3_SIGNING_ENDPOINT")?
+                    .trim_end_matches('/')
+                    .to_string(),
+                region: get("GEODATA_S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
+                imports_bucket: required("GEODATA_S3_BUCKET_IMPORTS")?,
+                access_key: required("GEODATA_S3_ACCESS_KEY")?,
+                secret_key: required("GEODATA_S3_SECRET_KEY")?,
+                presign_ttl: Duration::from_secs(parse_u64(
+                    lookup,
+                    "GEODATA_S3_PRESIGN_TTL_SECONDS",
+                    900,
+                )?),
+            }),
+            None,
+        ))
     }
 }
 
@@ -345,9 +375,38 @@ mod tests {
     }
 
     #[test]
-    fn a_half_configured_bucket_is_refused_rather_than_half_used() {
+    fn a_bucket_without_a_credential_starts_and_says_why_uploads_are_refused() {
+        // A deployment that has not applied `s3-credentials` yet must still serve the
+        // catalogue: the credential is for uploads, and crashing would take the whole
+        // service down for something it does not use on a read.
+        let config = Config::from_lookup(|name| match name {
+            "GEODATA_S3_ENDPOINT" => Some("http://silo.silo:9000".to_string()),
+            "GEODATA_S3_SIGNING_ENDPOINT" => Some("https://silo-api.example".to_string()),
+            "GEODATA_S3_BUCKET_IMPORTS" => Some("myota-test-imports".to_string()),
+            other => base_lookup(other),
+        })
+        .expect("valid");
+        assert!(config.storage.is_none());
+        assert!(
+            config
+                .storage_problem
+                .as_deref()
+                .unwrap_or_default()
+                .contains("s3-credentials"),
+            "{:?}",
+            config.storage_problem
+        );
+    }
+
+    #[test]
+    fn a_bucket_without_a_signing_endpoint_is_still_refused() {
+        // The endpoint and the bucket are configuration, not credentials: a typo there is
+        // an error an operator fixes, not a state the service can serve through.
         let error = Config::from_lookup(|name| match name {
             "GEODATA_S3_ENDPOINT" => Some("http://silo:9000".to_string()),
+            "GEODATA_S3_ACCESS_KEY" => Some("key".to_string()),
+            "GEODATA_S3_SECRET_KEY" => Some("secret".to_string()),
+            "GEODATA_S3_BUCKET_IMPORTS" => Some("myota-test-imports".to_string()),
             other => base_lookup(other),
         })
         .expect_err("refused");

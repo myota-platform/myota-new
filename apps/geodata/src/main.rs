@@ -64,6 +64,9 @@ async fn serve() -> Result<(), Box<dyn Error>> {
         storage = config.storage.is_some(),
         "starting"
     );
+    if let Some(problem) = &config.storage_problem {
+        tracing::warn!("{problem}");
+    }
 
     // Failing to reach the database is fatal at startup. A replica that starts without one
     // passes its liveness probe and fails every request; refusing here makes the
@@ -90,6 +93,9 @@ async fn worker() -> Result<(), Box<dyn Error>> {
 
     let config = Arc::new(Config::from_env()?);
     tracing::info!(core = %config.core_url, "worker: starting");
+    if let Some(problem) = &config.storage_problem {
+        tracing::warn!("{problem}");
+    }
 
     let pool = db::connect(&config.database_url).await?;
     let worker = Worker::new(pool, config);
