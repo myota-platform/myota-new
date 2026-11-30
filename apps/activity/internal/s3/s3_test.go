@@ -149,6 +149,23 @@ func signatureOf(t *testing.T, raw string) string {
 	return parsed.Query().Get("X-Amz-Signature")
 }
 
+func TestAPresignedURLHasNoDoubleSlash(t *testing.T) {
+	// The bug this pins: `"/" + bucket + encodePath(key)` where `encodePath` already starts
+	// with a slash produced `//bucket//key` in the URL and in the canonical request. The
+	// storage service normalises the path before signing, so the signature did not match and
+	// the download was a 403 with no explanation.
+	client := New(example())
+	client.now = atTheExampleTime
+	signed, _ := client.PresignGet("awards/abc/certificate.svg", time.Minute)
+	path := strings.SplitN(strings.SplitN(signed, "?", 2)[0], "://", 2)[1]
+	if strings.Contains(path, "//") {
+		t.Errorf("the path repeats a slash: %s", signed)
+	}
+	if !strings.HasSuffix(path, "/test-bucket/awards/abc/certificate.svg") {
+		t.Errorf("the path is not /bucket/key: %s", signed)
+	}
+}
+
 func TestAPathSegmentEncodesEverythingButTheUnreservedSet(t *testing.T) {
 	if got := uriEncode("imports"); got != "imports" {
 		t.Errorf("uriEncode(imports) = %q", got)

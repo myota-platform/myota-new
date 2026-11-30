@@ -113,7 +113,10 @@ func (c *Client) PresignGet(key string, ttl time.Duration) (string, time.Time) {
 
 	host := hostOf(c.config.PublicEndpoint)
 	canonicalQuery := canonicalQuery(query)
-	canonicalURI := "/" + c.config.Bucket + "/" + encodePath(key)
+	// `encodePath` returns a leading slash; adding another produces `//bucket//key`, which the
+	// storage service normalises before signing — so the signature stops matching the request
+	// and the download is a 403 that says nothing about why.
+	canonicalURI := "/" + c.config.Bucket + encodePath(key)
 
 	canonicalRequest := strings.Join([]string{
 		http.MethodGet,
