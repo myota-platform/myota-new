@@ -4352,7 +4352,7 @@
                 "$ref": "#/components/schemas/CallsignDecision"
               },
               "example": {
-                "note": "Licence document matches, valid to 2028-12-31.",
+                "reason": "Licence document matches the claim; expiry agrees with the register.",
                 "validTo": "2028-12-31"
               }
             }
