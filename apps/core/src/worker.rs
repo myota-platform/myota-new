@@ -137,6 +137,12 @@ impl Worker {
     async fn execute(&self, job: myota_ops::Job) {
         let outcome = match job.kind.as_str() {
             "notification.send" => self.send(&job).await,
+            // A peer's event, turned into a job by `crate::consume::pull_once`. The payload
+            // carries the event body; the work is one email per catalogue administrator.
+            "import.notify" => match crate::consume::catalogue_administrators(&self.pool).await {
+                Ok(recipients) => self.announce_import(&job.payload, &recipients).await,
+                Err(error) => Err(WorkerError::Database(error)),
+            },
             other => {
                 tracing::warn!(kind = %other, "worker: no handler for this job kind");
                 Ok(())
@@ -156,6 +162,76 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// Tells the catalogue administrators that an import finished.
+    ///
+    /// The event is the payload's `data`; the counts are what makes the mail worth reading —
+    /// "4120 staged, 22 refused" is actionable, "an import completed" is not.
+    ///
+    /// **No recipient, no failure.** An import with nobody holding a catalogue scope is a
+    /// deployment with no catalogue administrator, and the right answer is to complete the job
+    /// and log it rather than retry an email to nobody until it dead-letters.
+    ///
+    /// `recipients` is a parameter rather than a query inside, so the "nobody to tell" branch is
+    /// reachable by a test: a database shared with every other suite always has an administrator,
+    /// and a branch that no test can enter is a branch nobody has checked.
+    pub async fn announce_import(
+        &self,
+        payload: &serde_json::Value,
+        recipients: &[(Uuid, String)],
+    ) -> Result<(), WorkerError> {
+        let data = &payload["data"];
+        let run_id = data
+            .get("runId")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|raw| Uuid::parse_str(raw).ok())
+            .ok_or_else(|| WorkerError::Job("the event has no runId".to_string()))?;
+        let status = data
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown");
+        let counts = data.get("counts").cloned().unwrap_or_default();
+        let number = |key: &str| {
+            counts
+                .get(key)
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0)
+        };
+
+        if recipients.is_empty() {
+            tracing::info!(run = %run_id, "worker: an import finished with no administrator to tell");
+            return Ok(());
+        }
+
+        let mut transaction = self.pool.begin().await?;
+        for (account_id, email) in recipients {
+            crate::notifications::queue_email(
+                &mut transaction,
+                Some(*account_id),
+                email,
+                "import-completed.v1",
+                serde_json::json!({
+                    "runId": run_id,
+                    "status": status,
+                    "total": number("total"),
+                    "valid": number("valid"),
+                    "invalid": number("invalid"),
+                    "merged": number("merged"),
+                    "new": number("new"),
+                }),
+            )
+            .await?;
+        }
+        transaction.commit().await?;
+
+        tracing::info!(
+            run = %run_id,
+            recipients = recipients.len(),
+            status,
+            "worker: import announced"
+        );
+        Ok(())
     }
 
     /// Delivers one queued notification.

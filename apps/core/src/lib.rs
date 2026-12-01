@@ -21,6 +21,7 @@ pub mod auth;
 pub mod authority;
 pub mod bootstrap;
 pub mod config;
+pub mod consume;
 pub mod db;
 pub mod email;
 pub mod http;

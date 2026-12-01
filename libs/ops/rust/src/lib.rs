@@ -21,6 +21,7 @@ pub mod idempotency;
 pub mod job;
 pub mod migrate;
 pub mod outbox;
+pub mod puller;
 pub mod relay;
 pub mod store;
 

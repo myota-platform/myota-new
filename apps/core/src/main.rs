@@ -6,6 +6,7 @@
 //! core                                   serve HTTP
 //! core worker                            send queued mail, and nothing else
 //! core relay                             publish outbox events, then idle
+//! core puller                            consume a peer's event feed into jobs
 //! core prune                             apply the retention rules once, then exit
 //! core provision-admin --email … --name … --password-stdin
 //! core --version
@@ -54,11 +55,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
         Some("worker") => worker().await,
         Some("relay") => relay().await,
+        Some("puller") => puller().await,
         Some("prune") => prune().await,
         Some("provision-admin") => provision_admin(&arguments[1..]).await,
         Some("serve") | None => serve().await,
         Some(other) => Err(format!(
-            "{other:?} is not a command; use `core`, `core worker`, `core relay`, `core prune`, `core provision-admin` or `core --version`"
+            "{other:?} is not a command; use `core`, `core worker`, `core relay`, `core puller`, `core prune`, `core provision-admin` or `core --version`"
         )
         .into()),
     }
@@ -121,6 +123,67 @@ async fn worker() -> Result<(), Box<dyn Error>> {
     }
     tracing::info!("worker stopped");
     Ok(())
+}
+
+/// Consumes `geodata`'s event feed until told to stop.
+///
+/// One replica does the work and the others idle: the cursor's lease in
+/// `ops.consumer_checkpoint` is what makes that safe, and a second replica pulling the same
+/// window would write the same jobs (idempotent, but pointless).
+///
+/// A failure is logged and retried on the next tick. The cursor only moves inside the same
+/// transaction as the jobs, so a crash between them replays one batch — which is a duplicate
+/// the job's primary key absorbs — rather than losing it.
+async fn puller() -> Result<(), Box<dyn Error>> {
+    initialise_tracing();
+    let config = Config::from_env()?;
+    if config.geodata_url.is_empty() {
+        return Err(
+            "CORE_GEODATA_URL is not set, so there is no feed to consume; unset this mode or \
+             point it at geodata"
+                .into(),
+        );
+    }
+    let pool = db::connect(&config.database_url).await?;
+    let tokens = Arc::new(TokenService::new(
+        &config.token_seed,
+        config.token_key_id.clone(),
+        config.access_ttl,
+    ));
+    // Names the lease holder in `ops.consumer_checkpoint`, so an operator looking at a held
+    // cursor knows which pod holds it.
+    let owner = format!(
+        "core-puller:{}",
+        std::env::var("HOSTNAME").unwrap_or_else(|_| "core-puller".to_string())
+    );
+
+    tracing::info!(geodata = %config.geodata_url, "puller started");
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            () = shutdown_signal() => {
+                tracing::info!("puller stopped");
+                return Ok(());
+            }
+            _ = interval.tick() => {
+                match myota_core::consume::pull_once(
+                    &pool,
+                    &tokens,
+                    &config.geodata_url,
+                    &owner,
+                    &myota_core::consume::subscription(),
+                )
+                .await
+                {
+                    Ok(0) => {}
+                    Ok(enqueued) => tracing::info!(enqueued, "puller enqueued"),
+                    Err(error) => tracing::error!(%error, "a pull failed"),
+                }
+            }
+        }
+    }
 }
 
 /// Publishes outbox events until told to stop.

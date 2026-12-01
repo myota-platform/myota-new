@@ -45,6 +45,9 @@ pub const TEMPLATES: &[&str] = &[
     "password-changed.v1",
     "email-change-confirm.v1",
     "email-change-notice.v1",
+    // Operational, not account: an import finished. Added by X31, the first consumer — a
+    // template is part of the consumer's work, not a thing to add later.
+    "import-completed.v1",
 ];
 
 /// The link templates, which carry a token. A notice never does: a security notice with a
@@ -123,6 +126,44 @@ pub fn render(template: &str, payload: &Value, base_url: &str) -> Result<Message
                      message and nothing happens.</p>",
                     escape(&name),
                     escape(&link)
+                ),
+            }
+        }
+        "import-completed.v1" => {
+            // No link: an operator's notice is a status, and a notice with a clickable action is
+            // a phishing template with the platform's name on it (the rule above).
+            let run_id = field("runId")?;
+            let status = field("status")?;
+            let counts = |key: &'static str| -> String {
+                payload
+                    .get(key)
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .to_string()
+            };
+            let summary = format!(
+                "staged {} ({} valid, {} refused), {} merged, {} new",
+                counts("total"),
+                counts("valid"),
+                counts("invalid"),
+                counts("merged"),
+                counts("new"),
+            );
+            Message {
+                subject: format!("MyOTA import {status}: {}", counts("valid")),
+                text: format!(
+                    "An import into the catalogue finished with status {status}.\n\n\
+                     Run: {run_id}\n\
+                     {summary}\n\n\
+                     The review queue is in the administration console, under Geodata.\n"
+                ),
+                html: format!(
+                    "<p>An import into the catalogue finished with status <strong>{}</strong>.</p>\
+                     <p>Run: <code>{}</code><br>{}.</p>\
+                     <p>The review queue is in the administration console, under Geodata.</p>",
+                    escape(&status),
+                    escape(&run_id),
+                    escape(&summary)
                 ),
             }
         }
@@ -267,10 +308,20 @@ mod tests {
     const BASE: &str = "https://myota-test.ea7klk.es";
 
     fn payload() -> Value {
+        // Every variable any template names, because the first test renders all of them with
+        // this one object: a template needing a value not here fails that test, which is the
+        // point — a new template has to say what it needs.
         json!({
             "displayName": "Ada",
             "token": "0123456789abcdef0123456789abcdef",
             "newEmail": "ada.new@example.org",
+            "runId": "7a3e9c25-4b1d-4f80-9c6a-2e8b5d1f3a74",
+            "status": "published",
+            "total": 102,
+            "valid": 90,
+            "invalid": 12,
+            "merged": 20,
+            "new": 70,
         })
     }
 
@@ -298,6 +349,13 @@ mod tests {
         assert!(
             !changed.text.contains("token=") && !changed.html.contains("token="),
             "a security notice never carries an action"
+        );
+        // The operational notice too: an import report with a clickable link would be a
+        // phishing template with the platform's name on it, the same rule.
+        let import = render("import-completed.v1", &payload(), BASE).expect("renders");
+        assert!(
+            !import.text.contains("http") && !import.html.contains("href"),
+            "an import notice carries no action"
         );
     }
 

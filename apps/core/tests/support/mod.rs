@@ -27,6 +27,7 @@
 //! checks-ops` follows: a suite that cannot run says so instead of silently
 //! reporting success.
 
+pub mod feed;
 pub mod s3;
 
 pub use s3::FakeS3;
@@ -614,6 +615,40 @@ impl Harness {
     }
 
     // ── mail ─────────────────────────────────────────────────────────────────
+
+    /// A worker built from this harness's configuration.
+    ///
+    /// The same constructor the deployment uses, so a test that drives it exercises the claim,
+    /// the handler and the job's completion rather than a stub.
+    pub fn worker(&self) -> myota_core::worker::Worker {
+        myota_core::worker::Worker::from_config(self.pool.clone(), Arc::clone(&self.config))
+            .expect("the test harness configures a transport")
+    }
+
+    /// Runs the worker until one job leaves the queue, or 40 passes.
+    ///
+    /// Bounded and aimed at one job, rather than draining everything: the queue is shared with
+    /// every other suite in the database, and "drain it" is a test that fails whenever somebody
+    /// else's work is in flight.
+    pub async fn run_until_done(&self, job_id: Uuid) -> String {
+        let worker = self.worker();
+        let mut state = String::from("queued");
+        for _ in 0..40 {
+            state = sqlx::query_scalar("SELECT state FROM ops.job WHERE id = $1")
+                .bind(job_id)
+                .fetch_optional(&self.pool)
+                .await
+                .expect("reading a job")
+                .unwrap_or_else(|| "gone".to_string());
+            if state == "done" || state == "dead" || state == "gone" {
+                return state;
+            }
+            if !worker.run_once().await {
+                tokio::time::sleep(MAIL_WAIT).await;
+            }
+        }
+        state
+    }
 
     /// Runs the notification worker until the queue has been quiet for a moment.
     ///

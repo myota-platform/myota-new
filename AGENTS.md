@@ -151,6 +151,18 @@ RabbitMQ, no Kafka. The durable log is the outbox; consumers pull from it.
   `claim_partition` existed for a year because the function had never run — a `--` comment inside
   a continued Rust string truncated the statement, and the partition column was decoded as `i16`.
   "The library is complete" is not "the relay works".
+- **A consumer's reaction is a job, and its cursor is a lease.** `core puller` reads
+  `geodata`'s feed through `libs/ops/rust/src/puller.rs`: claim the cursor in
+  `ops.consumer_checkpoint` (partition 0, one globally ordered stream), turn each event into an
+  `ops.job` **whose id is the event's id** (`ON CONFLICT DO NOTHING`), advance the cursor in the
+  same transaction, then acknowledge upstream. The job id being the event's is what makes a
+  re-delivery harmless — the cursor is a convenience, not the guarantee. Do not do the work inline
+  in a pull: a failure would then replay every later event or be dropped, instead of being retried
+  as a job.
+- **A handler that notifies takes its recipients as a parameter.** `Worker::announce_import` is
+  given `&[(Uuid, String)]` rather than querying inside, so the "nobody to tell" branch is
+  reachable by a test — and because notifying *every* catalogue administrator against a shared
+  test database is correct and enormous.
 - **Consumers pull.**
   consuming service pulls with a durable cursor in its own
   `ops.consumer_checkpoint` and converts events into `ops.job` rows. The producer

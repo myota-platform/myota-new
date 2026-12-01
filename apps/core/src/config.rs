@@ -141,6 +141,9 @@ pub struct Config {
     /// gateway, false when the service is addressed directly — otherwise a caller
     /// could choose its own rate-limit bucket by inventing a header.
     pub trust_forwarded_for: bool,
+    /// Where `geodata` is, for the consumer. Empty means this deployment does not consume its
+    /// feed, and `core puller` refuses to start rather than polling a URL that is not there.
+    pub geodata_url: String,
     /// Object storage, when it is configured.
     ///
     /// `None` when nothing is set, which is a valid deployment: the service starts, serves
@@ -253,6 +256,10 @@ impl Config {
             mail_transport: mail_transport(&lookup)?,
             service_clients: service_clients(&lookup)?,
             trust_forwarded_for: boolean(&lookup, "CORE_TRUST_FORWARDED_FOR", true)?,
+            geodata_url: lookup("CORE_GEODATA_URL")
+                .unwrap_or_default()
+                .trim_end_matches('/')
+                .to_string(),
             storage: StorageConfig::from_lookup(&lookup)?,
         })
     }

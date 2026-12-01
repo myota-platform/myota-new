@@ -80,6 +80,10 @@ webpki-roots = "0.26"
 # `core.role.changed.v1` inside the transaction that changes it.
 myota-ops = { path = "../../libs/ops/rust" }
 
+# The peer feed the consumer pulls: `GET /internal/events` against `geodata`. Not in
+# `libs/ops` — that library has no HTTP client and both services link it (X31).
+reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
+
 # SigV4 and the S3 client, shared with `geodata`. Callsign evidence is uploaded to Silo with
 # a presigned URL and read back with another; neither the bytes nor a signature pass through
 # this service except as a URL.
@@ -96,4 +100,5 @@ http-body-util = "0.1"
 # The evidence tests upload to a presigned URL over a real socket, and read one back. The
 # client the tests use is the same reqwest the storage crate uses, so the signature and the
 # transport are exercised rather than described.
-reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"] }
+# `json` for the feed tests; the crate is a normal dependency now (X31).
+

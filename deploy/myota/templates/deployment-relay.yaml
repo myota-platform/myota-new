@@ -179,3 +179,79 @@ spec:
           resources:
             {{- toYaml ($activity.relay).resources | nindent 12 }}
 {{- end }}
+{{- /*
+`core`'s consumer: pulls `geodata`'s event feed into `ops.job` (X31).
+
+## Why one replica, and why it is still safe to scale
+
+The cursor's lease in `ops.consumer_checkpoint` means only one replica pulls at a time; the
+others idle. The idempotency that makes even a botched hand-over harmless is the job's primary
+key being the **event's** id — a re-delivered event writes nothing.
+
+## Why it is separate from the relay
+
+The relay publishes *this* service's events; the puller consumes a *peer's*. Two directions, two
+failure modes, two Deployments: a puller that cannot reach `geodata` must not stop the outbox
+from publishing, which is what a single process doing both would do.
+
+## Why no probes
+
+It serves nothing. A `geodata` that is away makes the pull log and retry on the next tick, and a
+liveness probe would turn that into a crash loop that fixes nothing.
+*/ -}}
+{{- $core := .Values.services.core }}
+{{- if and $core.enabled ($core.puller).enabled }}
+{{- if not .Values.images.core }}
+{{- fail "images.core is required when services.core.puller is enabled" }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-puller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: core-puller
+    myota.service: core
+spec:
+  replicas: {{ ($core.puller).replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: core-puller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: core-puller
+        myota.role: consumer
+        {{- include "myota.labels" . | nindent 8 }}
+        myota.service: core
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: core-puller
+          image: {{ .Values.images.core }}
+          args: ["puller"]
+          imagePullPolicy: IfNotPresent
+          env:
+            {{- include "myota.core.env" (dict "core" $core) | nindent 12 }}
+            # Where the feed is. The service URL, not the ingress: the pull is inside the
+            # cluster and the token is what proves the caller.
+            - name: CORE_GEODATA_URL
+              value: http://geodata.{{ .Release.Namespace }}.svc.cluster.local:8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml ($core.puller).resources | nindent 12 }}
+{{- end }}

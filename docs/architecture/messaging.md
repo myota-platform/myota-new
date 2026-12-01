@@ -355,6 +355,30 @@ swallowed the rest of the statement, and the partition column was decoded as `i1
 declares `integer`. Both are fixed, and both are the reason "the library is complete" is not the
 same claim as "the relay works".
 
+## The consumer, deployed
+
+`core puller` is the platform's first consumer: it reads `geodata`'s feed and turns
+`geodata.import.completed.v1` into `import.notify` jobs, which the existing worker executes by
+notifying the accounts whose roles carry `geodata.review` or `geodata.import`
+([X31](../decisions/README.md)).
+
+The split is worth stating because it decides where things live:
+
+| Concern | Where | Why |
+| --- | --- | --- |
+| Cursor, lease, event→job conversion | `libs/ops/rust/src/puller.rs` | the failure modes are duplicates and lost events; `libs/ops` has no HTTP client and both services link it |
+| Fetch, token, acknowledgement | the service (`apps/core/src/consume.rs`) | each service has its own client, its own credentials and its own backoff |
+| What to do with an event | `ops.job` + the worker | a reaction is work: retried, dead-lettered, visible in Operations |
+
+**The job's id is the event's id**, with `ON CONFLICT (id) DO NOTHING`. That is what makes a
+re-delivered event harmless — the cursor is a convenience, not the guarantee. A test rewinds the
+cursor and asserts one job.
+
+**The cursor's lease** (`ops.consumer_checkpoint`, partition 0) is what lets the Deployment have
+more than one replica: one pulls, the others idle. Partition 0 names the single cursor because the
+feed is one globally ordered stream; the column exists for a partitioned pull that does not exist
+yet, and saying so is better than pretending.
+
 ## Reading the feed
 
 `GET /internal/events?after=<seq>&limit=<n>&types=a.v1,b.v1` returns published rows past the

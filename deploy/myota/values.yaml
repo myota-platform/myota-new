@@ -212,6 +212,14 @@ services:
       resources:
         requests: {cpu: 10m, memory: 48Mi}
         limits: {memory: 128Mi}
+    # The consumer: pulls `geodata`'s feed and turns its events into jobs (X31). One replica —
+    # the cursor's lease is what makes a second safe, and one is enough for an import's outcome.
+    puller:
+      enabled: true
+      replicas: 1
+      resources:
+        requests: {cpu: 10m, memory: 48Mi}
+        limits: {memory: 128Mi}
     database:
       # The pooler, never the database: AGENTS.md rule 17 makes it the only path.
       host: ""
