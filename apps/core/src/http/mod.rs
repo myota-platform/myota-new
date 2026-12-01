@@ -356,9 +356,12 @@ async fn confirm_enrolment(
 /// `Cache-Control: no-store` is not decoration. A response carrying an access token
 /// that a shared proxy caches is a token handed to the next caller.
 fn session_response(state: &AppState, view: SessionView, status: &'static str) -> Response {
+    // The cookie outlives the session only in the browser's own accounting: the server refuses
+    // it at `absolute_expires_at` regardless, so a long max-age is a stale-cookie clean-up
+    // matter rather than an extension of the session (ADR-0022).
     let cookie = session::session_cookie(
         &view.refresh_token,
-        chrono::Duration::seconds(state.config.refresh_absolute.as_secs() as i64),
+        chrono::Duration::seconds(state.config.admin_refresh_absolute.as_secs() as i64),
     );
     let body = SessionBody::from(&view, status);
 

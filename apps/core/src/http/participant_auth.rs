@@ -1168,6 +1168,9 @@ async fn refresh(
         .await
         .map_err(internal)?
     else {
+        // The session has moved past this token, or the token is unknown. A replay outside
+        // the grace window is treated as theft and ends the session (X10, ADR-0022).
+        reuse_or_end(&state, &hash, peer.0 .0).await;
         return Err(Problem::new(
             ProblemType::Unauthorized,
             "The session has ended.",
@@ -1186,6 +1189,7 @@ async fn refresh(
         &state.pool,
         &state.config,
         open.id,
+        &hash,
         &new_refresh,
         access_jti,
     )
@@ -1212,6 +1216,57 @@ async fn refresh(
     };
     let _ = peer;
     Ok(session_response(&state, view, new_refresh.token))
+}
+
+/// Ends the session when a rotated refresh token is replayed outside the grace window.
+///
+/// Inside the window it is a browser race — two tabs, one 401 — and doing nothing is correct:
+/// the client already holds the new cookie from whichever request won. Outside it, the token is
+/// in somebody else's hands, and the only safe assumption is theft.
+///
+/// Best-effort by design: the caller is answering 401 either way, and an error while revoking
+/// must not turn a refusal into a 500.
+async fn reuse_or_end(state: &AppState, presented_hash: &str, peer: Option<std::net::SocketAddr>) {
+    let reused = match session::find_reuse(&state.pool, presented_hash).await {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::error!(%error, "looking up a rotated refresh token");
+            return;
+        }
+    };
+    let Some(reused) = reused else {
+        return;
+    };
+
+    if reused.age < chrono::Duration::seconds(state.config.refresh_reuse_grace.as_secs() as i64) {
+        crate::audit::record(
+            &state.pool,
+            Some(reused.account_id),
+            crate::audit::event::REFRESH_REUSE_GRACE,
+            serde_json::json!({
+                "sessionId": reused.session_id,
+                "ageSeconds": reused.age.num_seconds(),
+            }),
+        )
+        .await;
+        return;
+    }
+
+    if let Err(error) = session::revoke(&state.pool, reused.session_id).await {
+        tracing::error!(%error, "revoking a session after a refresh reuse");
+        return;
+    }
+    crate::audit::record(
+        &state.pool,
+        Some(reused.account_id),
+        crate::audit::event::REFRESH_REUSE,
+        serde_json::json!({
+            "sessionId": reused.session_id,
+            "ageSeconds": reused.age.num_seconds(),
+            "ip": peer.map(|address| address.ip().to_string()),
+        }),
+    )
+    .await;
 }
 
 /// `POST /v1/auth/logout`

@@ -152,6 +152,19 @@ services:
     # Where the participant application is served. Every link in every email is built from
     # it, so it is the browser-facing origin — never the admin console's.
     publicBaseUrl: ""
+    # Session lifetimes, per login. Configuration, not secrets (ADR-0022): an administrator
+    # works a shift with a console open, a participant signs in on a phone. The binary has the
+    # same defaults, so an environment that omits this gets the documented behaviour.
+    sessions:
+      admin:
+        idleSeconds: 7200        # 2 hours without use
+        absoluteSeconds: 604800  # 7 days from sign-in, used or not
+      participant:
+        idleSeconds: 1800        # 30 minutes
+        absoluteSeconds: 28800   # 8 hours
+      # A browser race (two tabs, one 401) replays a rotated refresh token; inside this window
+      # it is refused without revoking the session, outside it the session is revoked as stolen.
+      reuseGraceSeconds: 15
     # Outbound mail. `transport` empty means "no mail": the API still queues notifications
     # and the worker refuses to start, which is a visible misconfiguration rather than
     # messages that silently never leave.

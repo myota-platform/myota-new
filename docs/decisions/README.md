@@ -79,6 +79,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0019](0019-the-basemap-is-leaflet-over-tiles.md) | The basemap is Leaflet over a configured tile server | accepted |
 | [0020](0020-backups-are-deferred-until-production.md) | The records-bucket backup is deferred until production is deployed, gated by a build check | accepted |
 | [0021](0021-evidence-is-unencrypted-because-we-operate-the-store.md) | Evidence is stored unencrypted at rest, because we operate the object store | accepted |
+| [0022](0022-refresh-reuse-grace-and-admin-lifetimes.md) | A replayed refresh token is theft after 15 s; admin sessions are 2 h idle / 7 d absolute | accepted |
 
 ## Open items
 
@@ -112,6 +113,7 @@ the rule should link back. The mapping:
 | 0019 | §7 The UI style is 04‑Organic · the basemap is a dependency, configured once |
 | 0020 | §8 Deployment · the records bucket is backed up before production can issue a certificate |
 | 0021 | §8 Deployment · evidence is unencrypted at rest, and why that reverses |
+| 0022 | §11 Email flows and sessions · a replayed refresh token is theft after the grace window |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

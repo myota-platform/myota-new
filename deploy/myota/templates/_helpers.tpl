@@ -130,6 +130,32 @@ the same link a handler would have written.
   value: {{ $core.otpIssuer | quote }}
 - name: CORE_ENVIRONMENT
   value: {{ $core.environment | default "production" | quote }}
+{{- $sessions := $core.sessions | default dict }}
+{{- $admin := $sessions.admin | default dict }}
+{{- $participant := $sessions.participant | default dict }}
+# Lifetime defaults live in the binary (ADR-0022); these are emitted only when the
+# environment configures them, so a values file that says nothing inherits the documented
+# behaviour rather than a chart-invented number.
+{{- if $admin.idleSeconds }}
+- name: CORE_ADMIN_REFRESH_IDLE_SECONDS
+  value: {{ $admin.idleSeconds | quote }}
+{{- end }}
+{{- if $admin.absoluteSeconds }}
+- name: CORE_ADMIN_REFRESH_ABSOLUTE_SECONDS
+  value: {{ $admin.absoluteSeconds | quote }}
+{{- end }}
+{{- if $participant.idleSeconds }}
+- name: CORE_REFRESH_IDLE_SECONDS
+  value: {{ $participant.idleSeconds | quote }}
+{{- end }}
+{{- if $participant.absoluteSeconds }}
+- name: CORE_REFRESH_ABSOLUTE_SECONDS
+  value: {{ $participant.absoluteSeconds | quote }}
+{{- end }}
+{{- if $sessions.reuseGraceSeconds }}
+- name: CORE_REFRESH_REUSE_GRACE_SECONDS
+  value: {{ $sessions.reuseGraceSeconds | quote }}
+{{- end }}
 - name: CORE_PUBLIC_BASE_URL
   value: {{ required "services.core.publicBaseUrl is required: every email link is built from it" $core.publicBaseUrl | quote }}
 # Discrete variables rather than a DSN, so the password is a Secret reference and

@@ -445,6 +445,14 @@ specific binary; otherwise an already-downloaded build is discovered.
   `IngressRoute` per host with `PathPrefix(`/v1`)` and an explicit priority above the
   front end's catch-all. Same origin for the app and its API is what keeps the session
   cookie first-party and keeps CORS out of the design.
+- **A replayed refresh token is theft after fifteen seconds.** Rotation writes the outgoing hash
+  to `auth_session_rotation`; a replay inside the grace window is a browser race and is refused
+  without revoking, and a replay outside it kills the session and every access token minted for
+  it ([ADR-0022](docs/decisions/0022-refresh-reuse-grace-and-admin-lifetimes.md)). Administrator
+  sessions run 2 h idle / 7 d absolute and participant sessions 30 min / 8 h, chosen through
+  `Config::session_lifetimes(audience)` — never by changing a shared default, which would give
+  both logins the same window. The long administrator window is only defensible because
+  destructive operations still require `fresh_until`.
 - **The circuit breaker is per replica, in the gateway, and counts only transport failures.**
   Five timeouts or connection errors inside ten seconds open it for thirty; an open circuit
   answers `503` `problem+json` without attempting a connection, and one probe after the

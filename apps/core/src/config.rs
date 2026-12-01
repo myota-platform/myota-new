@@ -18,10 +18,32 @@ pub const DEFAULT_LISTEN_ADDR: &str = "0.0.0.0:8080";
 
 /// The lifetime of an administrator access token: ten minutes.
 pub const DEFAULT_ACCESS_TTL: Duration = Duration::from_secs(600);
-/// Idle lifetime of a refresh session: thirty minutes without use.
+/// Idle lifetime of a **participant** session: thirty minutes without use.
 pub const DEFAULT_REFRESH_IDLE: Duration = Duration::from_secs(30 * 60);
-/// Absolute lifetime of a refresh session: eight hours from sign-in, used or not.
+/// Absolute lifetime of a **participant** session: eight hours from sign-in, used or not.
 pub const DEFAULT_REFRESH_ABSOLUTE: Duration = Duration::from_secs(8 * 60 * 60);
+
+/// Idle lifetime of an **administrator** session: two hours without use.
+///
+/// Administrators work in shifts with a console open, and a thirty-minute idle timeout meant
+/// signing in with a second factor several times an afternoon. The trade is explicit: a longer
+/// window is a longer stolen-cookie window, so privileged operations still require a **fresh**
+/// proof — `fresh_until` asks for the password and a code within five minutes of any role
+/// change, MFA reset or destructive action (ADR-0022).
+pub const DEFAULT_ADMIN_REFRESH_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
+/// Absolute lifetime of an administrator session: seven days from sign-in, used or not.
+///
+/// The outer bound on a leaked refresh token: however regularly it is used, it dies seven days
+/// after sign-in.
+pub const DEFAULT_ADMIN_REFRESH_ABSOLUTE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// How long a replay of a rotated refresh token is treated as a race rather than as theft.
+///
+/// A browser with two tabs, or a request retried on a flaky connection, refreshes twice with
+/// one token; the second attempt is a replay through nobody's fault. Inside this window the
+/// replay is refused **without** revoking the session — the client already holds the new cookie
+/// from whichever request won — and outside it the session is revoked as stolen (ADR-0022).
+pub const DEFAULT_REFRESH_REUSE_GRACE: Duration = Duration::from_secs(15);
 /// How long a second-factor challenge stays answerable.
 pub const DEFAULT_CHALLENGE_TTL: Duration = Duration::from_secs(5 * 60);
 /// How long a pending MFA enrolment can be confirmed before it must be restarted.
@@ -61,10 +83,16 @@ pub struct Config {
     pub otp_issuer: String,
     /// Access-token lifetime.
     pub access_ttl: Duration,
-    /// Refresh idle lifetime — extended on every rotation.
+    /// Participant refresh idle lifetime — extended on every rotation.
     pub refresh_idle: Duration,
-    /// Refresh absolute lifetime — never extended.
+    /// Participant refresh absolute lifetime — never extended.
     pub refresh_absolute: Duration,
+    /// Administrator refresh idle lifetime.
+    pub admin_refresh_idle: Duration,
+    /// Administrator refresh absolute lifetime.
+    pub admin_refresh_absolute: Duration,
+    /// How long a rotated token's replay counts as a race rather than theft.
+    pub refresh_reuse_grace: Duration,
     /// Challenge lifetime.
     pub challenge_ttl: Duration,
     /// Pending-enrolment lifetime.
@@ -121,6 +149,9 @@ impl std::fmt::Debug for Config {
             .field("access_ttl", &self.access_ttl)
             .field("refresh_idle", &self.refresh_idle)
             .field("refresh_absolute", &self.refresh_absolute)
+            .field("admin_refresh_idle", &self.admin_refresh_idle)
+            .field("admin_refresh_absolute", &self.admin_refresh_absolute)
+            .field("refresh_reuse_grace", &self.refresh_reuse_grace)
             .field("trust_forwarded_for", &self.trust_forwarded_for)
             .field("public_base_url", &self.public_base_url)
             .field("environment", &self.environment)
@@ -163,6 +194,21 @@ impl Config {
                 &lookup,
                 "CORE_REFRESH_ABSOLUTE_SECONDS",
                 DEFAULT_REFRESH_ABSOLUTE,
+            )?,
+            admin_refresh_idle: seconds(
+                &lookup,
+                "CORE_ADMIN_REFRESH_IDLE_SECONDS",
+                DEFAULT_ADMIN_REFRESH_IDLE,
+            )?,
+            admin_refresh_absolute: seconds(
+                &lookup,
+                "CORE_ADMIN_REFRESH_ABSOLUTE_SECONDS",
+                DEFAULT_ADMIN_REFRESH_ABSOLUTE,
+            )?,
+            refresh_reuse_grace: seconds(
+                &lookup,
+                "CORE_REFRESH_REUSE_GRACE_SECONDS",
+                DEFAULT_REFRESH_REUSE_GRACE,
             )?,
             challenge_ttl: seconds(&lookup, "CORE_CHALLENGE_TTL_SECONDS", DEFAULT_CHALLENGE_TTL)?,
             enrolment_ttl: seconds(&lookup, "CORE_ENROLMENT_TTL_SECONDS", DEFAULT_ENROLMENT_TTL)?,
@@ -496,6 +542,21 @@ fn key(
     Ok(bytes)
 }
 
+impl Config {
+    /// The idle and absolute lifetimes for a session of `audience`.
+    ///
+    /// One function rather than a `match` at each call site: the two logins are configured
+    /// separately (ADR-0022), and a third caller that forgot which is which would hand an
+    /// administrator session a participant's timeout.
+    #[must_use]
+    pub fn session_lifetimes(&self, audience: &str) -> (Duration, Duration) {
+        match audience {
+            "admin" => (self.admin_refresh_idle, self.admin_refresh_absolute),
+            _ => (self.refresh_idle, self.refresh_absolute),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -522,11 +583,20 @@ mod tests {
     }
 
     #[test]
-    fn defaults_match_the_documented_admin_lifetimes() {
+    fn defaults_match_the_documented_session_lifetimes() {
         let config = Config::from_lookup(lookup(base())).expect("valid");
         assert_eq!(config.access_ttl, Duration::from_secs(600));
+        // Participant: thirty minutes idle, eight hours absolute.
         assert_eq!(config.refresh_idle, Duration::from_secs(1800));
         assert_eq!(config.refresh_absolute, Duration::from_secs(8 * 60 * 60));
+        // Administrator: two hours idle, seven days absolute (ADR-0022).
+        assert_eq!(config.admin_refresh_idle, Duration::from_secs(2 * 60 * 60));
+        assert_eq!(
+            config.admin_refresh_absolute,
+            Duration::from_secs(7 * 24 * 60 * 60)
+        );
+        // The grace window a browser race gets before a replay counts as theft.
+        assert_eq!(config.refresh_reuse_grace, Duration::from_secs(15));
         assert_eq!(config.lockout_threshold, 5);
         assert_eq!(config.lockout_duration, Duration::from_secs(900));
         assert_eq!(config.login_rate_limit, 5);
@@ -582,6 +652,35 @@ mod tests {
         map.insert("CORE_DATABASE_URL".into(), "mysql://u@h/db".into());
         let error = Config::from_lookup(lookup(map)).expect_err("refused");
         assert!(error.to_string().contains("postgres://"), "{error}");
+    }
+
+    #[test]
+    fn session_lifetimes_are_chosen_by_audience() {
+        // One function rather than a `match` at each call site: a caller that forgot which
+        // login it was creating would otherwise hand an administrator a participant timeout.
+        let config = Config::from_lookup(lookup(base())).expect("valid");
+        assert_eq!(
+            config.session_lifetimes("admin"),
+            (
+                Duration::from_secs(2 * 60 * 60),
+                Duration::from_secs(7 * 24 * 60 * 60)
+            )
+        );
+        assert_eq!(
+            config.session_lifetimes("participant"),
+            (
+                Duration::from_secs(30 * 60),
+                Duration::from_secs(8 * 60 * 60)
+            )
+        );
+        // An unknown audience gets the shorter pair: a typo must not grant the long window.
+        assert_eq!(
+            config.session_lifetimes("somebody-elses-name"),
+            (
+                Duration::from_secs(30 * 60),
+                Duration::from_secs(8 * 60 * 60)
+            )
+        );
     }
 
     #[test]

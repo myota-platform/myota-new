@@ -523,6 +523,10 @@ impl Auth<'_> {
         let open = session::find_open_by_refresh_hash(self.pool, &hash).await?;
 
         let Some(open) = open else {
+            // No open session holds this token. Before calling it unknown, ask whether the
+            // session has *moved past* it — which means either a stolen token or a browser
+            // that refreshed twice (X10, ADR-0022).
+            self.refresh_reuse(&hash, client).await?;
             audit::record(
                 self.pool,
                 None,
@@ -561,7 +565,7 @@ impl Auth<'_> {
         let token_id = Uuid::new_v4();
 
         let Some(expires_at) =
-            session::rotate(self.pool, self.config, open.id, &refresh, token_id).await?
+            session::rotate(self.pool, self.config, open.id, &hash, &refresh, token_id).await?
         else {
             // Revoked between the read and the write: the session is gone, and the
             // caller must sign in again.
@@ -584,6 +588,68 @@ impl Auth<'_> {
             mfa_confirmed_at: None,
             refresh_token: refresh.token,
         })
+    }
+
+    /// Handles a refresh token the session has already rotated away from.
+    ///
+    /// Inside the grace window this is a browser race — two tabs, one 401 — and the session
+    /// survives: the client already holds the new cookie from whichever request won, so its
+    /// next attempt succeeds and the person never notices. Outside the window the token is
+    /// being replayed by somebody who should not have it, and the only safe assumption is that
+    /// it is stolen: the session dies, every access token minted for it is revoked, and the
+    /// event is recorded.
+    ///
+    /// Returns `Ok` when the replay was a race and no revocation happened; the caller answers
+    /// 401 either way, because the presented token is not valid.
+    pub async fn refresh_reuse(
+        &self,
+        presented_hash: &str,
+        client: &ClientContext,
+    ) -> Result<(), AuthError> {
+        let Some(reuse) = session::find_reuse(self.pool, presented_hash).await? else {
+            return Ok(());
+        };
+
+        let grace = chrono::Duration::seconds(self.config.refresh_reuse_grace.as_secs() as i64);
+        if reuse.age < grace {
+            // A race, not theft. Recorded at `info` severity so the rate is visible without
+            // being an alarm: a deployment where this fires constantly is one whose clients
+            // refresh concurrently, and that is worth seeing.
+            audit::record(
+                self.pool,
+                Some(reuse.account_id),
+                event::REFRESH_REUSE_GRACE,
+                serde_json::json!({
+                    "sessionId": reuse.session_id,
+                    "ageSeconds": reuse.age.num_seconds(),
+                }),
+            )
+            .await;
+            return Ok(());
+        }
+
+        // Theft, as far as this system can tell. Revoke the session and every token minted
+        // for it: the thief and the victim are both signed out, which is the point.
+        session::revoke(self.pool, reuse.session_id).await?;
+        sqlx::query(
+            "UPDATE auth_session SET access_jti = gen_random_uuid(), updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(reuse.session_id)
+        .execute(self.pool)
+        .await?;
+        audit::record(
+            self.pool,
+            Some(reuse.account_id),
+            event::REFRESH_REUSE,
+            serde_json::json!({
+                "sessionId": reuse.session_id,
+                "ageSeconds": reuse.age.num_seconds(),
+                "ip": client.ip.map(|ip| ip.to_string()),
+            }),
+        )
+        .await;
+        Ok(())
     }
 
     /// Revokes the session behind a credential.

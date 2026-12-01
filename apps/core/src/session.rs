@@ -144,8 +144,9 @@ pub async fn create(
     let refresh = new_refresh_token();
     let session_id = Uuid::new_v4();
     let now = Utc::now();
-    let idle_expiry = now + Duration::seconds(config.refresh_idle.as_secs() as i64);
-    let absolute_expiry = now + Duration::seconds(config.refresh_absolute.as_secs() as i64);
+    let (idle, absolute) = config.session_lifetimes(audience);
+    let idle_expiry = now + Duration::seconds(idle.as_secs() as i64);
+    let absolute_expiry = now + Duration::seconds(absolute.as_secs() as i64);
 
     sqlx::query(
         "INSERT INTO auth_session
@@ -270,30 +271,94 @@ pub async fn rotate(
     pool: &PgPool,
     config: &Config,
     session_id: Uuid,
+    // The hash of the token being rotated away from: the one the caller presented.
+    presented_hash: &str,
     new_refresh: &RefreshToken,
     new_access_jti: Uuid,
 ) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
-    let row = sqlx::query_as::<_, (DateTime<Utc>,)>(
+    // The rotation history and the new hash are written together: a rotation that recorded the
+    // outgoing hash but not the new one would lock the session out, and one that did the
+    // reverse would leave a replayed token indistinguishable from an unknown one.
+    let mut transaction = pool.begin().await?;
+
+    let row = sqlx::query_as::<_, (DateTime<Utc>, String)>(
         "UPDATE auth_session
             SET refresh_token_hash = $2,
                 access_jti = $3,
                 last_seen_at = now(),
                 updated_at = now(),
-                expires_at = LEAST(now() + make_interval(secs => $4), absolute_expires_at)
+                -- The idle lifetime is the session's own, by audience: an administrator
+                -- session is configured differently from a participant one (ADR-0022).
+                expires_at = LEAST(
+                    now() + make_interval(secs => CASE audience WHEN 'admin' THEN $4 ELSE $5 END),
+                    absolute_expires_at)
           WHERE id = $1
             AND revoked_at IS NULL
             AND expires_at > now()
             AND absolute_expires_at > now()
-      RETURNING expires_at",
+      RETURNING expires_at, refresh_token_hash",
     )
     .bind(session_id)
     .bind(&new_refresh.hash)
     .bind(new_access_jti)
+    .bind(config.admin_refresh_idle.as_secs() as f64)
     .bind(config.refresh_idle.as_secs() as f64)
+    .fetch_optional(&mut *transaction)
+    .await?;
+
+    let Some((expires_at, _)) = row else {
+        // Revoked between the read and the write; nothing to record.
+        return Ok(None);
+    };
+
+    sqlx::query(
+        "INSERT INTO auth_session_rotation (session_id, token_hash)
+         VALUES ($1, $2) ON CONFLICT (session_id, token_hash) DO NOTHING",
+    )
+    .bind(session_id)
+    .bind(presented_hash)
+    .execute(&mut *transaction)
+    .await?;
+
+    transaction.commit().await?;
+    Ok(Some(expires_at))
+}
+
+/// A replayed refresh token: the session it belonged to and when it was rotated away from.
+pub struct Reuse {
+    /// The session the token was issued for.
+    pub session_id: Uuid,
+    /// The account, so a revocation can be audited against it.
+    pub account_id: Uuid,
+    /// How long ago the token was rotated.
+    pub age: Duration,
+}
+
+/// Recognises a refresh token the session has already moved past.
+///
+/// `None` means the hash is unknown — a forged token, or one from a session deleted long ago.
+/// That distinction is why the caller must ask this *after* failing to find an open session:
+/// a token that matches an open session is the legitimate holder refreshing, not a replay.
+pub async fn find_reuse(pool: &PgPool, refresh_hash: &str) -> Result<Option<Reuse>, sqlx::Error> {
+    let row = sqlx::query_as::<_, (Uuid, Uuid, DateTime<Utc>)>(
+        "SELECT r.session_id, s.account_id, r.rotated_at
+           FROM auth_session_rotation r
+           JOIN auth_session s ON s.id = r.session_id
+          WHERE r.token_hash = $1
+          ORDER BY r.rotated_at DESC
+          LIMIT 1",
+    )
+    .bind(refresh_hash)
     .fetch_optional(pool)
     .await?;
 
-    Ok(row.map(|(expires_at,)| expires_at))
+    Ok(row.map(|(session_id, account_id, rotated_at)| Reuse {
+        session_id,
+        account_id,
+        // `rotated_at` is the database's clock, so a skewed service clock cannot widen or
+        // narrow the grace window.
+        age: Duration::seconds((Utc::now() - rotated_at).num_seconds().max(0)),
+    }))
 }
 
 /// Marks the session fresh for `ttl`, after a password and a second factor.

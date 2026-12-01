@@ -68,6 +68,12 @@ pub mod event {
     pub const SESSION_ISSUED: &str = "auth.session_issued";
     /// A refresh token that matched no open session.
     pub const REFRESH_FAILED: &str = "auth.refresh_failed";
+    /// A rotated refresh token was presented again, outside the grace window: the session was
+    /// revoked on the assumption that the token is in somebody else's hands (X10, ADR-0022).
+    pub const REFRESH_REUSE: &str = "auth.refresh_reuse";
+    /// A rotated refresh token was presented again *inside* the grace window: a browser race,
+    /// not theft. Recorded so the rate is visible, and not treated as an incident.
+    pub const REFRESH_REUSE_GRACE: &str = "auth.refresh_reuse_grace";
     /// A session was revoked.
     pub const SESSION_REVOKED: &str = "auth.session_revoked";
     /// A pending TOTP factor was written.

@@ -671,3 +671,30 @@ BEGIN
     END IF;
 END
 $fk$;
+
+-- ───────────────────────────────────────────────────────────────────────────────
+-- Refresh-token rotation history (X10)
+-- ───────────────────────────────────────────────────────────────────────────────
+--
+-- A refresh token rotates on every use: `auth_session.refresh_token_hash` is replaced, so a
+-- presented token that matches no open session is refused. That refusal is not enough on its
+-- own — the only signal that a token was *stolen* is the loser of a race presenting it, and
+-- without a record of what a session has moved past, that signal produces a 401 and nothing
+-- else while the thief's session keeps working.
+--
+-- One row per hash a session has rotated away from. Bounded by the session's own absolute
+-- lifetime: `ON DELETE CASCADE` means deleting a session takes its history, and the retention
+-- job (X22) prunes it with the sessions.
+-- -- append-only: a rotation record is a fact about the past; rewriting one would erase the
+-- evidence the reuse check exists to produce.
+CREATE TABLE IF NOT EXISTS auth_session_rotation (
+    session_id uuid        NOT NULL REFERENCES auth_session (id) ON DELETE CASCADE,
+    token_hash text        NOT NULL,
+    rotated_at timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (session_id, token_hash)
+);
+
+-- The lookup is by hash: a presented token is hashed and asked for, and the row tells the
+-- service which session it belonged to and how long ago it was rotated.
+CREATE INDEX IF NOT EXISTS auth_session_rotation_hash ON auth_session_rotation (token_hash);

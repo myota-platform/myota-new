@@ -34,7 +34,7 @@ refusal. There is no session without a second factor and no flag that relaxes it
 | Second factor | optional | required |
 | Session cookie | `__Host-myota_sid` | `__Host-myota_admin_sid` |
 | Access token lifetime | 15 min | 10 min |
-| Refresh lifetime | 30 days idle / 90 days absolute | 30 min idle / 8 h absolute |
+| Refresh lifetime | 30 min idle / 8 h absolute | **2 h idle / 7 days absolute** |
 | Login rate limit | 10 / 15 min per key | 5 / 15 min per key + per-account lockout |
 | Precondition | active account | active account with an admin role |
 
@@ -280,8 +280,12 @@ login ──► auth_session(audience, refresh_token_hash, access_jti)
               └── logout  ──► revoked_at = now(), jti → auth_revocation
 ```
 
-- Refresh tokens rotate on every use. Reuse of a rotated token revokes the whole
-  session and emits `security_event(type='refresh_reuse')`.
+- Refresh tokens rotate on every use, and the outgoing hash is kept in
+  `auth_session_rotation` so a replay can be recognised. A replay **outside a 15-second grace
+  window** revokes the whole session — every access token minted for it included — and emits
+  `auth.refresh_reuse`. Inside the window it is a browser race (two tabs, one 401), refused
+  without revoking and recorded as `auth.refresh_reuse_grace`; the client already holds the new
+  cookie from whichever request won (X10, ADR-0022).
 - Access tokens are not revocable individually except through `auth_revocation`,
   which is checked by `core` for admin routes and by the gateway for every
   audience-tagged route.
@@ -319,7 +323,7 @@ of a long-lived shared secret.
 | Risk | Mitigation |
 | --- | --- |
 | Stolen participant token used on admin route | audience check at gateway |
-| Stolen admin cookie reused elsewhere | `__Host-` prefix, 30 min idle, IP-change re-auth for destructive scopes |
+| Stolen admin cookie reused elsewhere | `__Host-` prefix, 2 h idle / 7 d absolute, **refresh-reuse revocation**, and re-authentication within five minutes for destructive scopes |
 | CSRF against cookie-auth endpoints | SameSite=Lax + double-submit token on state-changing routes |
 | Credential stuffing | per-account lockout + breached-password check + rate limit |
 | Token replay after logout | `auth_revocation` checked on admin routes, short access lifetime elsewhere |

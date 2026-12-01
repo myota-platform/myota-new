@@ -625,3 +625,212 @@ async fn a_crafted_cookie_cannot_inject_a_header() {
 fn the_test_client_refuses_an_invalid_header() {
     assert!(HeaderValue::from_str("a\nb").is_err());
 }
+
+// ── X10: refresh-token reuse ────────────────────────────────────────────────
+
+/// Signs an administrator in and returns the refresh cookie.
+async fn admin_cookie(harness: &Harness, email: &str, password: &str) -> String {
+    let provisioned = harness.provision(email, password).await;
+    let (status, _, body) = harness.login(email, password).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let challenge_id = body["challengeId"]
+        .as_str()
+        .expect("a challenge")
+        .to_string();
+    let (status, headers, body) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/mfa/challenge",
+            Some(json!({
+                "challengeId": challenge_id,
+                "method": "totp",
+                "code": code_now(&provisioned.secret),
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    cookie_header(&headers).expect("a cookie")
+}
+
+#[tokio::test]
+async fn replaying_a_rotated_token_after_the_grace_window_ends_the_session() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let email = Harness::email("reuse-theft");
+    let first_cookie = admin_cookie(&harness, &email, "a-long-administrator-passphrase").await;
+
+    // Rotate once. The legitimate holder now has the new cookie.
+    let (status, headers, body) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/refresh",
+            None,
+            &[("cookie", first_cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rotated = cookie_header(&headers).expect("a rotated cookie");
+
+    // Age the rotation past the grace window, as fifteen seconds of wall clock would.
+    sqlx::query(
+        "UPDATE auth_session_rotation SET rotated_at = now() - interval '1 minute'
+          WHERE token_hash = $1",
+    )
+    .bind(myota_core::session::hash_refresh_token(&cookie_token(
+        &first_cookie,
+    )))
+    .execute(&harness.pool)
+    .await
+    .expect("ageing the rotation");
+
+    // The replay is refused…
+    let (status, _, _) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/refresh",
+            None,
+            &[("cookie", first_cookie)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // …and the session dies with it: the *newly issued* token no longer works either, which
+    // is the whole point — the thief and the victim are both signed out.
+    let (status, _, _) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/refresh",
+            None,
+            &[("cookie", rotated)],
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the rotated token must die too"
+    );
+}
+
+#[tokio::test]
+async fn replaying_a_rotated_token_inside_the_grace_window_keeps_the_session() {
+    // Two tabs, one 401: the losing request replays a token through nobody's fault. It is
+    // refused, and the session must survive — otherwise a browser race signs somebody out.
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let email = Harness::email("reuse-race");
+    let first_cookie = admin_cookie(&harness, &email, "a-long-administrator-passphrase").await;
+
+    let (status, headers, body) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/refresh",
+            None,
+            &[("cookie", first_cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rotated = cookie_header(&headers).expect("a rotated cookie");
+
+    // Immediately — well inside the fifteen-second window.
+    let (status, _, _) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/refresh",
+            None,
+            &[("cookie", first_cookie)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // The holder's current cookie still works.
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/refresh",
+            None,
+            &[("cookie", rotated)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_participant_reuse_outside_the_window_also_ends_the_session() {
+    // The same rule on the participant surface: it has its own refresh path, and a fix that
+    // only covered administrators would leave the larger population unprotected.
+    let Some(harness) = Harness::with_maildrop().await else {
+        return;
+    };
+    let email = Harness::email("participant-reuse");
+    let (status, body) = harness
+        .register(&email, "a-participant-passphrase-1", None)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let token = harness.wait_for_token_message(&email).await.token();
+    let (status, _, body) = harness.post_token("/v1/auth/verify-email", &token).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let first = harness
+        .sign_in_participant(&email, "a-participant-passphrase-1")
+        .await;
+    let (status, headers, body) = harness
+        .send(
+            "POST",
+            "/v1/auth/refresh",
+            None,
+            &[("cookie", first.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rotated = cookie_header(&headers).expect("a rotated cookie");
+
+    sqlx::query(
+        "UPDATE auth_session_rotation SET rotated_at = now() - interval '1 minute'
+          WHERE token_hash = $1",
+    )
+    .bind(myota_core::session::hash_refresh_token(&cookie_token(
+        &first.cookie,
+    )))
+    .execute(&harness.pool)
+    .await
+    .expect("ageing the rotation");
+
+    let (status, _, _) = harness
+        .send(
+            "POST",
+            "/v1/auth/refresh",
+            None,
+            &[("cookie", first.cookie)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, _, _) = harness
+        .send("POST", "/v1/auth/refresh", None, &[("cookie", rotated)])
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the rotated token must die too"
+    );
+
+    let (status, _, _) = harness
+        .send("GET", "/v1/me", None, &[bearer(&first.token)])
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "the access token must die too"
+    );
+}
+
+/// The value of a `Cookie` header pair: everything after the first `=`.
+fn cookie_token(cookie: &str) -> String {
+    cookie
+        .split_once('=')
+        .map(|(_, value)| value.to_string())
+        .unwrap_or_default()
+}
