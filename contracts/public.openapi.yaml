@@ -10803,10 +10803,13 @@ components:
           minimum: 0
     ImportRunCreate:
       type: object
+      description: 'A run over a source. `snapshotId` is required for a source read from an uploaded file and must be absent
+        for a remote source (`wfs_geojson`, `arcgis`): the worker fetches that URL into a snapshot of its own, so the run
+        still has bytes to checksum and replay. Sending a snapshot for a remote source, or omitting one for a file, is a `400`
+        naming which.'
       required:
       - sourceId
       - programmeId
-      - snapshotId
       properties:
         sourceId:
           type: string
@@ -10817,6 +10820,7 @@ components:
         snapshotId:
           type: string
           format: uuid
+          description: The uploaded snapshot. Omit for a remote source; the run's own snapshot is created by the fetch.
     ImportRunPage:
       allOf:
       - $ref: '#/components/schemas/CursorPage'
@@ -11019,6 +11023,13 @@ components:
           - string
           - 'null'
           format: uri
+        defaultCategory:
+          type:
+          - string
+          - 'null'
+          description: The category its records take when the file names none. Needed by every format with no agreed category
+            field — KML without `ExtendedData`, GPX, shapefile, OSM PBF — and ignored when a feature carries `properties.category`,
+            which always wins.
     SourceCreate:
       type: object
       required:
@@ -11059,6 +11070,10 @@ components:
         homepage:
           type: string
           format: uri
+        defaultCategory:
+          type: string
+          description: The category a record takes when the file names none. For a format with no category field this is what
+            makes its candidates valid at all; a feature that carries its own `category` is unaffected.
     SourceUpdate:
       type: object
       properties:
@@ -11075,6 +11090,8 @@ components:
         homepage:
           type: string
           format: uri
+        defaultCategory:
+          type: string
     SourcePage:
       allOf:
       - $ref: '#/components/schemas/CursorPage'

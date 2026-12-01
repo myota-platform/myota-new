@@ -1,0 +1,84 @@
+{{- /*
+Egress for `geodata`: the one workload that talks to the internet.
+
+X17 added adapters for `wfs_geojson` and `arcgis`, which are **remote services**, not files.
+The worker now fetches an operator-supplied URL, and that is an outbound connection this
+cluster did not have before (ADR-0027).
+
+## Two controls, and why both
+
+1. **The host allowlist** in `apps/geodata/src/adapters/remote.rs`, from
+   `services.geodata.fetch.allowedHosts`. It is the actual control: exact hostnames, https
+   only, no redirects, no address literals, a byte ceiling and a timeout.
+2. **This policy**, which caps the blast radius of a bug in (1). A NetworkPolicy cannot name a
+   host behind DNS, only an address, so the rule here is "DNS, plus 443 anywhere" — coarser
+   than the allowlist and deliberately so: the policy is what stops a compromise reaching a
+   cluster Service on an odd port, and the allowlist is what stops it reaching the wrong host
+   on 443.
+
+## What is deliberately *not* allowed
+
+Anything that is not TCP 443 to the world, except the cluster's own dependencies: DNS, the
+pooler on 6432, `core` on 8080 for authorisation and the JWKS, and Silo on 9000. A fetch that
+needs another port is a source that needs a deliberate change to this file.
+
+`networkpolicy-postgres.yaml` says egress is not restricted, for the databases. That remains
+true of the databases; this is a policy about the *application* pods, which are the ones that
+process bytes a stranger wrote.
+*/ -}}
+{{- if and .Values.services.geodata.enabled (.Values.services.geodata.fetch).enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: geodata-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    myota.service: geodata
+spec:
+  podSelector:
+    matchLabels:
+      myota.service: geodata
+  policyTypes: [Egress]
+  egress:
+    # The cluster's own answers first: without DNS nothing below resolves, and the symptom is a
+    # timeout that names no cause.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # PostgreSQL, through the pooler only. 5432 is not listed: the pooler is the path.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: myota-geo-pgbouncer
+      ports:
+        - protocol: TCP
+          port: 6432
+    # `core`, for `/internal/authorize`, `/internal/token` and the JWKS.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: core
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Silo, for the snapshot object: in-cluster reads and the fetched bytes written back.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: silo
+      ports:
+        - protocol: TCP
+          port: 9000
+    # The internet, on https only. Every destination is a potential remote source, and the
+    # allowlist in the service is what decides which one is actually fetched.
+    - ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

@@ -65,6 +65,8 @@ pub struct SourceView {
     pub attribution: String,
     /// Where the data lives upstream.
     pub homepage: Option<String>,
+    /// The category its records default to when the file names none.
+    pub default_category: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,6 +79,10 @@ struct CreateSource {
     attribution: String,
     #[serde(default)]
     homepage: Option<String>,
+    /// Required in practice for a format with no category field (KML, GPX, shapefile, PBF):
+    /// without it every candidate is refused for having no category.
+    #[serde(default)]
+    default_category: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,6 +93,7 @@ struct UpdateSource {
     attribution: Option<String>,
     homepage: Option<String>,
     default_format: Option<String>,
+    default_category: Option<String>,
 }
 
 /// `GET /v1/admin/sources`
@@ -109,10 +116,12 @@ async fn list_sources(
             String,
             String,
             Option<String>,
+            Option<String>,
             chrono::DateTime<chrono::Utc>,
         ),
     >(
-        "SELECT id, name, adapter, default_format, licence, attribution, homepage, created_at
+        "SELECT id, name, adapter, default_format, licence, attribution, homepage,
+                default_category, created_at
            FROM source
           WHERE ($1::timestamptz IS NULL OR (created_at, id) > ($1, $2))
           ORDER BY created_at, id
@@ -129,8 +138,20 @@ async fn list_sources(
     let keep = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut items = Vec::new();
     let mut next_cursor = None;
-    for (index, (id, name, adapter, default_format, licence, attribution, homepage, created_at)) in
-        rows.into_iter().enumerate()
+    for (
+        index,
+        (
+            id,
+            name,
+            adapter,
+            default_format,
+            licence,
+            attribution,
+            homepage,
+            default_category,
+            created_at,
+        ),
+    ) in rows.into_iter().enumerate()
     {
         if index == keep {
             break;
@@ -143,6 +164,7 @@ async fn list_sources(
             licence,
             attribution,
             homepage,
+            default_category,
         });
         if index + 1 == keep && has_next {
             next_cursor = Some(encode_cursor(created_at, id));
@@ -172,8 +194,9 @@ async fn create_source(
 
     let id = Uuid::new_v4();
     let inserted = sqlx::query(
-        "INSERT INTO source (id, name, adapter, default_format, licence, attribution, homepage)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO source
+             (id, name, adapter, default_format, licence, attribution, homepage, default_category)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (name) DO NOTHING",
     )
     .bind(id)
@@ -187,6 +210,12 @@ async fn create_source(
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty()),
+    )
+    .bind(
+        body.default_category
+            .as_deref()
+            .map(|code| code.trim().to_ascii_lowercase())
+            .filter(|code| !code.is_empty()),
     )
     .execute(&state.pool)
     .await
@@ -243,6 +272,7 @@ async fn update_source(
                 licence = COALESCE($3, licence),
                 attribution = COALESCE($4, attribution),
                 homepage = COALESCE($5, homepage),
+                default_category = COALESCE($6, default_category),
                 updated_at = now()
           WHERE id = $1",
     )
@@ -251,6 +281,12 @@ async fn update_source(
     .bind(body.licence.as_deref().map(str::trim))
     .bind(body.attribution.as_deref().map(str::trim))
     .bind(body.homepage.as_deref().map(str::trim))
+    .bind(
+        body.default_category
+            .as_deref()
+            .map(|code| code.trim().to_ascii_lowercase())
+            .filter(|code| !code.is_empty()),
+    )
     .execute(&state.pool)
     .await
     .map_err(internal)?;
@@ -259,8 +295,21 @@ async fn update_source(
 }
 
 async fn load(state: &AppState, source_id: Uuid) -> Result<SourceView, Problem> {
-    let row = sqlx::query_as::<_, (Uuid, String, String, String, String, String, Option<String>)>(
-        "SELECT id, name, adapter, default_format, licence, attribution, homepage
+    let row = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
+        "SELECT id, name, adapter, default_format, licence, attribution, homepage,
+                default_category
            FROM source WHERE id = $1",
     )
     .bind(source_id)
@@ -277,6 +326,7 @@ async fn load(state: &AppState, source_id: Uuid) -> Result<SourceView, Problem> 
         licence: row.4,
         attribution: row.5,
         homepage: row.6,
+        default_category: row.7,
     })
 }
 

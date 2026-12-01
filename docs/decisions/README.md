@@ -84,6 +84,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0024](0024-a-grant-narrows-its-role.md) | A grant narrows its role's scopes and cannot widen them; the three dead narrowing columns are removed | accepted |
 | [0025](0025-a-programme-change-is-one-event-with-a-revision.md) | A change to a programme's cached inputs is one event carrying a revision, not two events or none | accepted |
 | [0026](0026-conflation-weights-are-per-category.md) | Conflation weights are per category with a per-programme override, owned by geodata | accepted |
+| [0027](0027-a-remote-source-is-fetched-once.md) | A remote source is fetched once from an allowlisted host into the imports bucket, and the snapshot is what was fetched | accepted |
 
 ## Open items
 
@@ -122,6 +123,7 @@ the rule should link back. The mapping:
 | 0024 | §2 Microservices · a grant narrows its role's scopes and can never widen them |
 | 0025 | §2 Microservices · a programme change is one event carrying a revision |
 | 0026 | §2 Microservices · conflation weights are per category, in geodata |
+| 0027 | §2 Microservices · a remote import is fetched once, from an allowlisted host |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

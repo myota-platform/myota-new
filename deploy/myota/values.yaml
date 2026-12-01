@@ -266,6 +266,14 @@ services:
       region: us-east-1
       bucketImports: ""
       secretName: s3-credentials
+    # Remote sources (`wfs_geojson`, `arcgis`): the worker fetches the source's URL itself
+    # (ADR-0027). Off by default — a deployment that has not decided which services it trusts
+    # cannot fetch, and the refusal says so.
+    fetch:
+      enabled: false
+      # Exact hostnames, https only. An empty list with `enabled: true` refuses every fetch.
+      allowedHosts: []
+
     resources:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {memory: 768Mi}

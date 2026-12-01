@@ -222,6 +222,25 @@ impl Client {
         format!("{}{path}?{}", self.settings.signing_endpoint, signed.query)
     }
 
+    /// Writes an object from this process, signed with the in-cluster endpoint.
+    ///
+    /// For the one case where the bytes are ours rather than a client's: a fetched remote source
+    /// is stored as the snapshot, so a run has something to checksum and replay. A browser upload
+    /// never comes through here — that is [`Client::presign_put`], and the difference matters,
+    /// because this one puts the bytes in this service's memory.
+    pub async fn put_object(
+        &self,
+        key: &str,
+        body: Vec<u8>,
+        content_type: &str,
+    ) -> Result<(), StorageError> {
+        let path = format!("/{}/{}", self.bucket, key);
+        let headers = vec![("content-type".to_string(), content_type.to_string())];
+        self.send("PUT", &self.settings.endpoint, &path, &[], body, headers)
+            .await?;
+        Ok(())
+    }
+
     /// Mints a presigned `GET` for one key, valid for `ttl`.
     ///
     /// The TTL is the caller's rather than the client's, because the two capabilities are

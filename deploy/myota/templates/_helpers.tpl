@@ -93,6 +93,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
       key: secret-key
       optional: true
 {{- end }}
+{{- if ($geo.fetch).enabled }}
+# The hosts a remote source may be fetched from. The allowlist is the control; this is how it
+# reaches the process.
+- name: GEODATA_FETCH_ALLOWED_HOSTS
+  value: {{ join "," ($geo.fetch).allowedHosts | quote }}
+{{- end }}
 - name: RUST_LOG
   value: {{ $geo.logLevel | default "info" | quote }}
 - name: GEODATA_LOG_LEVEL

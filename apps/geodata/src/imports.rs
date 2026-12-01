@@ -254,6 +254,21 @@ pub async fn load_snapshot(
 }
 
 /// The source's declared format and whether it exists.
+/// The source's format and the category its records default to when the file names none.
+pub async fn source_format_and_category(
+    pool: &PgPool,
+    source_id: Uuid,
+) -> Result<(String, Option<String>), Problem> {
+    sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT default_format, default_category FROM source WHERE id = $1",
+    )
+    .bind(source_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| Problem::new(ProblemType::NotFound, "No data source with that id."))
+}
+
 pub async fn source_format(pool: &PgPool, source_id: Uuid) -> Result<String, Problem> {
     sqlx::query_scalar::<_, String>("SELECT default_format FROM source WHERE id = $1")
         .bind(source_id)
@@ -270,13 +285,37 @@ pub async fn source_format(pool: &PgPool, source_id: Uuid) -> Result<String, Pro
 /// The job is the queue: there is no broker, and a run whose job was not written would sit
 /// in `uploaded` forever with nothing to notice it. One transaction is what makes "queued"
 /// true the moment the response returns.
+/// Creates a run and queues it.
+///
+/// `snapshot_id` is `None` for a remote format: there is no uploaded file, and the worker fetches
+/// the source into a snapshot of its own before reading it (ADR-0027). For a local format it is
+/// required, and the snapshot has to belong to the source.
 pub async fn create_run(
     pool: &PgPool,
     source_id: Uuid,
     programme_id: Uuid,
-    snapshot_id: Uuid,
+    snapshot_id: Option<Uuid>,
 ) -> Result<RunView, Problem> {
-    let snapshot = load_snapshot(pool, snapshot_id, source_id).await?;
+    let snapshot = match snapshot_id {
+        Some(snapshot_id) => Some(load_snapshot(pool, snapshot_id, source_id).await?),
+        None => {
+            // A run without a snapshot is only meaningful for a remote source. Refusing here
+            // rather than in the worker is what makes the console show the error at the click
+            // that caused it.
+            let format = source_format(pool, source_id).await?;
+            if !crate::adapters::is_remote(&format) {
+                return Err(Problem::new(
+                    ProblemType::ValidationFailed,
+                    format!(
+                        "This source is {format}, which is read from an uploaded file: upload one \
+                         and pass its snapshotId. A run without a snapshot is for a remote \
+                         source (wfs_geojson or arcgis), which the worker fetches itself."
+                    ),
+                ));
+            }
+            None
+        }
+    };
 
     let run_id = Uuid::new_v4();
     let mut transaction = pool.begin().await.map_err(internal)?;
@@ -288,7 +327,7 @@ pub async fn create_run(
     .bind(run_id)
     .bind(source_id)
     .bind(programme_id)
-    .bind(snapshot.id)
+    .bind(snapshot.as_ref().map(|snapshot| snapshot.id))
     .execute(&mut *transaction)
     .await
     .map_err(internal)?;

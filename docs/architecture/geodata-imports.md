@@ -205,15 +205,50 @@ hand.
 
 ### Which adapters exist
 
-**GeoJSON** (`FeatureCollection`) is read, streamed feature by feature. The others in the
-contract's `format` enum — shapefile zip, KML, GPX, PBF, ArcGIS, WFS, CSV-WKT — are refused
-when a run starts, with an `import_error` code `format.unsupported` naming the format, so a
-run never sits in `review` with an empty candidate list. Each is its own adapter and its own
-chunk; `geozero` is the intended parser for the binary formats.
+All eight values of the contract's `format` enum are read. The boundary is one function,
+`adapters::open(format, reader)`, which yields **GeoJSON `Feature` bytes** — so validation,
+conflation and promotion do not know which format produced a feature.
+
+| Format | Read by | Notes |
+| --- | --- | --- |
+| `geojson`, `wfs_geojson` | the streaming scanner | a WFS answer is GeoJSON, fetched first (below) |
+| `kml` | `quick-xml` | `Placemark` → `Point`, `LineString` or `Polygon`; `ExtendedData` → properties |
+| `gpx` | `quick-xml` | `<wpt>` → point, `<trk>`/`<rte>` → line |
+| `csv_wkt` | a line reader + a WKT parser | geometry column `wkt`/`geometry`/`geom`/`the_geom`; other columns → properties |
+| `shapefile_zip` | `shapefile` + `zip` | `.shp` with the `.dbf` of the same stem; records capped at 256 MiB |
+| `osm_pbf` | `osmpbfreader` | **named nodes only**; ways need an id→node index of the whole file |
+| `arcgis` | its own JSON reader | fetched and paged first (below); projected answers are refused by name |
+
+Three rules hold across all of them:
+
+- **A record this adapter cannot express is a feature with no geometry**, not a failed run.
+  `interpret` records `geometry.missing` against it, so it lands in the reviewer's invalid list
+  with its own name, and the file's other records still import.
+- **A file that is not its declared format is a failed run**, refused by name — a KML with no
+  `<kml>` element, a zip with no `.shp`, a PBF block that will not decode. An XML parser accepts
+  plain text without complaint, which is why the root element is checked rather than assumed.
+- **Every adapter consumes its reader completely**, because the checksum is of the whole object:
+  the GeoJSON scanner stops at the closing `]`, and drains the rest.
+
+### The two remote formats
+
+`wfs_geojson` and `arcgis` are services, not files. The worker fetches the source's `homepage`
+**into the imports bucket first** (`imports/remote/<snapshotId>/source`), hashes it and records it
+as the snapshot, then reads it like any other run. That is what gives a remote import the same
+checksum and replay an upload has ([ADR-0027](../decisions/0027-a-remote-source-is-fetched-once.md)).
+`POST /v1/imports` therefore takes **no `snapshotId`** for a remote source, and refuses a run
+without one for a local format.
+
+The fetch is the only outbound connection this service makes, and the rules are in one module:
+https only, an exact hostname in `GEODATA_FETCH_ALLOWED_HOSTS` (empty means none), no address
+literals even when allowlisted, **no redirects**, a 256 MiB ceiling enforced while reading, a
+120 s timeout, and ArcGIS paging capped at 50 pages. A NetworkPolicy narrows the blast radius;
+the allowlist is the control.
 
 A feature's category comes from `properties.category` (or `category_code`), and its name
-from `properties.name` (or `NAME`). Both are validated against the catalogue
-(`GET /v1/categories`): an unknown or retired code marks the candidate invalid with
+from `properties.name` (or `NAME`). Formats with no category field fall back to the source's
+`default_category`; the file's own category always wins. Both are validated against the
+catalogue (`GET /v1/categories`): an unknown or retired code marks the candidate invalid with
 `category.unknown`, because an entity whose category no programme accepts is an entity
 nobody can classify.
 

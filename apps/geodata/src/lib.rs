@@ -23,6 +23,7 @@
 //! file proxied through here would make the API's memory and bandwidth proportional to file
 //! size rather than to request count, and adding replicas would not make one upload faster.
 
+pub mod adapters;
 pub mod auth;
 pub mod catalogue;
 pub mod config;

@@ -1298,6 +1298,20 @@ mechanisms rather than intentions.
 - **Publication is one transaction per batch of at most 300.** Entities, provenance, the
   outbox events and the candidate states commit together. A failed batch publishes nothing —
   not a prefix of the events. A run publishes only when every candidate is decided.
+- **A remote import is fetched once, from an allowlisted host**
+  ([ADR-0027](docs/decisions/0027-a-remote-source-is-fetched-once.md)). `wfs_geojson` and
+  `arcgis` are services, not files: the worker fetches the source's `homepage` into
+  `imports/remote/<snapshotId>/source`, hashes it and records it as the snapshot, so a remote run
+  has the same checksum and replay an uploaded one has. Every check lives in
+  `apps/geodata/src/adapters/remote.rs` — https only, exact host in
+  `GEODATA_FETCH_ALLOWED_HOSTS` (empty means none), no address literals, **no redirects**, a byte
+  ceiling and a timeout — and the NetworkPolicy only narrows the blast radius. Do not fetch from
+  an adapter, and do not add a host to an environment's list without deciding that its DNS is
+  trusted: the list is by name, so a host that changes hands stays allowlisted.
+- **A format with no category field needs `source.default_category`.** KML without
+  `ExtendedData`, GPX, shapefile and OSM PBF carry no agreed way to say what kind of place a record
+  is, and `properties.category` is the one key the pipeline reads. A file's own category wins; the
+  source's default is the fallback that makes those formats import at all.
 - **The job is the queue.** `import_run` and its `ops.job` row are written in one
   transaction; the worker claims with `FOR UPDATE SKIP LOCKED` and a lease, so a killed
   replica's job is reclaimed rather than stuck. ADR-0004 is why there is no broker.

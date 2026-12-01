@@ -361,3 +361,16 @@ CREATE TABLE IF NOT EXISTS conflation_weight (
 -- rows that both apply to every programme, which is the one row every category has.
 CREATE UNIQUE INDEX IF NOT EXISTS conflation_weight_scope
     ON conflation_weight (programme_id, category_code) NULLS NOT DISTINCT;
+
+-- ───────────────────────────────────────────────────────────────────────────────
+-- A source's default category (X17)
+-- ───────────────────────────────────────────────────────────────────────────────
+--
+-- KML, GPX, shapefiles and OSM PBF have no agreed way to say what kind of place a record is,
+-- and `properties.category` is the one key the pipeline reads. Without this column an import
+-- from any of them produces candidates that every one of them is refused for having no
+-- category — a feature that reads as supported and produces nothing.
+--
+-- Nullable on purpose: a GeoJSON that names its own categories leaves this unset, and an
+-- import whose file *does* carry a category still prefers the file's.
+ALTER TABLE source ADD COLUMN IF NOT EXISTS default_category text;

@@ -92,7 +92,9 @@ struct Part {
 struct RunRequest {
     source_id: Uuid,
     programme_id: Uuid,
-    snapshot_id: Uuid,
+    /// Absent for a remote source: the worker fetches it. Required for an uploaded file.
+    #[serde(default)]
+    snapshot_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]

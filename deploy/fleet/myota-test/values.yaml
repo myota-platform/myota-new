@@ -69,6 +69,13 @@ services:
       # in-cluster address produces a URL whose signature no browser can satisfy.
       signingEndpoint: https://silo-api.spainip.es
       bucketImports: myota-test-imports
+    # The one remote catalogue this environment is allowed to fetch: the Spanish government's
+    # open-data host. https only, no redirects, capped (ADR-0027).
+    fetch:
+      enabled: true
+      allowedHosts:
+        - servicios.idee.es
+
   activity:
     enabled: true
     database:

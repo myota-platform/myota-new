@@ -40,6 +40,9 @@ pub struct Config {
     /// Why storage is configured and unusable, when it is — logged at startup so an
     /// operator sees the missing Secret rather than a 503 they have to interpret.
     pub storage_problem: Option<String>,
+    /// Which remote services this deployment may fetch (`wfs_geojson`, `arcgis`). Empty means
+    /// none, which is the default: a deployment that has not decided cannot fetch.
+    pub fetch: crate::adapters::remote::FetchPolicy,
     /// `info`, `debug`, …
     pub log_level: String,
 }
@@ -159,6 +162,7 @@ impl Config {
             service_secret,
             issuer: get("GEODATA_TOKEN_ISSUER").unwrap_or_else(|| "myota-core".to_string()),
             jwks_ttl: Duration::from_secs(parse_u64(&lookup, "GEODATA_JWKS_TTL_SECONDS", 300)?),
+            fetch: crate::adapters::remote::FetchPolicy::from_lookup(&lookup),
             storage,
             storage_problem,
             log_level: get("GEODATA_LOG_LEVEL").unwrap_or_else(|| "info".to_string()),

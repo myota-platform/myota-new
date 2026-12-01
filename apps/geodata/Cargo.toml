@@ -69,6 +69,21 @@ reqwest = { version = "0.11", default-features = false, features = [
     "rustls-tls",
 ] }
 
+# The format adapters. Each is pinned to a version that builds on this crate's MSRV of 1.85:
+# `quick-xml` 0.42 and newer need 1.86, `zip` 9 needs 1.89. The pins are exact for the same
+# reason `uuid` is pinned in `core` — a caret range would silently pick a version the
+# toolchain cannot build.
+quick-xml = { version = "0.41", features = ["encoding"] }
+shapefile = "0.8"
+# `deflate` only: the `deflate-zopfli` and `time`-backed features resolve crates that need
+# Rust 1.88, and a shapefile zip is deflate or stored, nothing else.
+zip = { version = "=7.3.0", default-features = false, features = ["deflate"] }
+# Pinned for the same reason: `zip`'s range resolves `zopfli` 0.8, which needs 1.88.
+zopfli = "=0.8.1"
+time = "=0.3.41"
+osmpbfreader = "0.19"
+csv = "1.4"
+
 # The transactional outbox and the job table, shared with `core` and `activity`.
 myota-ops = { path = "../../libs/ops/rust" }
 # SigV4 and the S3 client, shared with `core`, which presigns callsign evidence. This

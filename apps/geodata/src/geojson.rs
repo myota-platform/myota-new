@@ -37,6 +37,17 @@ pub enum GeoJsonError {
 /// One feature, as raw JSON bytes ready for `serde_json::from_slice`.
 pub type RawFeature = Vec<u8>;
 
+/// Reads the rest of the input through the scanner's own reader.
+///
+/// The scanner stops at the closing `]` of the features array, so a checksum taken over what it
+/// read would cover a prefix of the object. Every adapter is required to consume its reader
+/// completely for exactly this reason; this is the GeoJSON one's way of doing it.
+pub fn drain<R: Read>(mut reader: R) -> std::io::Result<()> {
+    let mut sink = [0_u8; 8192];
+    while reader.read(&mut sink)? > 0 {}
+    Ok(())
+}
+
 /// Yields one feature at a time from a FeatureCollection.
 pub struct FeatureScanner<R: Read> {
     reader: R,
@@ -53,6 +64,15 @@ pub struct FeatureScanner<R: Read> {
 }
 
 impl<R: Read> FeatureScanner<R> {
+    /// The reader back, for a caller that has to finish reading the object.
+    ///
+    /// The scanner stops at the closing `]`; a caller that checksums the object needs the bytes
+    /// after it, and this is the only way to reach them.
+    #[must_use]
+    pub fn into_reader(self) -> R {
+        self.reader
+    }
+
     /// Wraps a reader.
     pub fn new(reader: R) -> Self {
         Self {
@@ -263,7 +283,11 @@ pub struct Feature {
 /// the caller can write `import_error` rows, and the candidate can be marked invalid with a
 /// reason. Dropping it here would make the run's counts a lie.
 #[must_use]
-pub fn interpret(raw: &[u8], position: usize) -> (Option<Feature>, Vec<(String, String)>) {
+pub fn interpret(
+    raw: &[u8],
+    position: usize,
+    default_category: Option<&str>,
+) -> (Option<Feature>, Vec<(String, String)>) {
     let mut problems = Vec::new();
 
     let value: serde_json::Value = match serde_json::from_slice(raw) {
@@ -307,9 +331,13 @@ pub fn interpret(raw: &[u8], position: usize) -> (Option<Feature>, Vec<(String, 
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
 
+    // The file's own category wins; the source's default is what a format with no category
+    // field falls back to (KML without ExtendedData, GPX, shapefile, OSM PBF).
+    let fallback = default_category.map(|code| serde_json::Value::String(code.to_string()));
     let category = properties
         .get("category")
         .or_else(|| properties.get("category_code"))
+        .or(fallback.as_ref())
         .and_then(|value| value.as_str())
         .map(|value| value.trim().to_lowercase())
         .filter(|value| !value.is_empty());
@@ -448,7 +476,7 @@ mod tests {
     #[test]
     fn a_feature_is_interpreted_with_its_name_category_and_elevation() {
         let raw = br#"{"id":"WDPA-555","properties":{"name":"Peneda-Geres","category":"park","ele":1200},"geometry":{"type":"Point","coordinates":[-8.2,41.7]}}"#;
-        let (feature, problems) = interpret(raw, 0);
+        let (feature, problems) = interpret(raw, 0, None);
         let feature = feature.expect("a feature");
         assert_eq!(feature.source_feature_id, "WDPA-555");
         assert_eq!(feature.name.as_deref(), Some("Peneda-Geres"));
@@ -460,7 +488,7 @@ mod tests {
     #[test]
     fn a_feature_missing_its_shape_is_reported_field_by_field() {
         let raw = br#"{"properties":{"category":"park"}}"#;
-        let (feature, problems) = interpret(raw, 3);
+        let (feature, problems) = interpret(raw, 3, None);
         assert!(feature.is_some());
         let codes: Vec<&str> = problems.iter().map(|(code, _)| code.as_str()).collect();
         assert!(codes.contains(&"geometry.missing"), "{codes:?}");
@@ -470,13 +498,13 @@ mod tests {
     #[test]
     fn a_feature_with_no_id_falls_back_to_its_position() {
         let raw = br#"{"properties":{"name":"Nameless id"},"geometry":null}"#;
-        let (feature, _) = interpret(raw, 12);
+        let (feature, _) = interpret(raw, 12, None);
         assert_eq!(feature.expect("a feature").source_feature_id, "feature-12");
     }
 
     #[test]
     fn an_unparseable_feature_is_reported_and_not_yielded() {
-        let (feature, problems) = interpret(b"{not json", 0);
+        let (feature, problems) = interpret(b"{not json", 0, None);
         assert!(feature.is_none());
         assert_eq!(problems[0].0, "feature.unparseable");
     }

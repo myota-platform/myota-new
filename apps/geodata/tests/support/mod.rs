@@ -299,14 +299,22 @@ impl Harness {
 
     /// Inserts a data source and returns its id.
     pub async fn source(&self, format: &str) -> Uuid {
+        self.source_with_category(format, None).await
+    }
+
+    /// A source whose records default to `category`, which a format with no category field
+    /// (KML, GPX, shapefile, PBF) needs for any candidate to be valid.
+    pub async fn source_with_category(&self, format: &str, category: Option<&str>) -> Uuid {
         let id = Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO source (id, name, adapter, default_format, licence, attribution)
-             VALUES ($1, $2, 'GOVERNMENT_GIS', $3, 'CC-BY-4.0', 'The test fixture')",
+            "INSERT INTO source
+                 (id, name, adapter, default_format, licence, attribution, default_category)
+             VALUES ($1, $2, 'GOVERNMENT_GIS', $3, 'CC-BY-4.0', 'The test fixture', $4)",
         )
         .bind(id)
         .bind(format!("Source {id}"))
         .bind(format)
+        .bind(category)
         .execute(&self.pool)
         .await
         .expect("inserting a source");

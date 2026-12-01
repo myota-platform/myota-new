@@ -77,6 +77,134 @@ impl Worker {
         }
     }
 
+    /// Fetches a remote source into the imports bucket and records it as the snapshot.
+    ///
+    /// Called for a run whose source is `wfs_geojson` or `arcgis` and which therefore has no
+    /// uploaded snapshot. The fetch is bounded and allowlisted by
+    /// [`crate::adapters::remote`]; this function's job is the bookkeeping: store the bytes, hash
+    /// them, write `source_snapshot`, point the run at it.
+    ///
+    /// A failed fetch **fails the run** with `format.fetch_failed` and returns `Ok(())`: retrying
+    /// a job that failed against a remote service is a loop with no backoff, and the operator's
+    /// repair — fix the URL or the allowlist, start a new run — is the same either way.
+    async fn fetch_remote_snapshot(
+        &self,
+        run_id: Uuid,
+        source_id: Uuid,
+    ) -> Result<Uuid, WorkerError> {
+        use sha2::{Digest as _, Sha256};
+
+        let source = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT default_format, homepage FROM source WHERE id = $1",
+        )
+        .bind(source_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(WorkerError::Database)?;
+
+        let Some((format, homepage)) = source else {
+            return Err(WorkerError::Domain(
+                "the run's source does not exist".to_string(),
+            ));
+        };
+
+        // One helper so every refusal is both an `import_error` row (what the operator reads in
+        // the console) and a job failure (which is what retries and, once exhausted, fails the
+        // run). A transient network error should retry; this returns `Err` so it does.
+        async fn refuse(
+            worker: &Worker,
+            run_id: Uuid,
+            message: String,
+        ) -> Result<Uuid, WorkerError> {
+            let _ = processing::record_error(
+                &worker.pool,
+                run_id,
+                None,
+                "error",
+                "format.fetch_failed",
+                &message,
+            )
+            .await;
+            Err(WorkerError::Domain(message))
+        }
+
+        if !crate::adapters::is_remote(&format) {
+            return refuse(
+                self,
+                run_id,
+                format!(
+                    "The run has no snapshot and {format} is not a remote format, so there is \
+                     nothing to fetch and nothing to read."
+                ),
+            )
+            .await;
+        }
+        let Some(url) = homepage.filter(|value| !value.trim().is_empty()) else {
+            return refuse(
+                self,
+                run_id,
+                format!(
+                    "The source has no homepage URL, so a {format} import has nothing to fetch. \
+                     Set the source's URL, or upload a file instead."
+                ),
+            )
+            .await;
+        };
+
+        let bytes = match crate::adapters::remote::fetch(&self.config.fetch, &format, &url).await {
+            Ok(bytes) => bytes,
+            Err(error) => return refuse(self, run_id, error.to_string()).await,
+        };
+
+        let Some(storage) = self.storage.clone() else {
+            return Err(WorkerError::Domain(
+                "object storage is not configured, so a fetched source cannot be stored"
+                    .to_string(),
+            ));
+        };
+
+        let checksum = hex::encode(Sha256::digest(&bytes));
+        let snapshot_id = Uuid::new_v4();
+        let key = format!("imports/remote/{snapshot_id}/source");
+        let content_type = if format == "arcgis" {
+            "application/json"
+        } else {
+            "application/geo+json"
+        };
+        storage
+            .put_object(&key, bytes.clone(), content_type)
+            .await
+            .map_err(|error| WorkerError::Domain(error.to_string()))?;
+
+        let mut transaction = self.pool.begin().await.map_err(WorkerError::Database)?;
+        sqlx::query(
+            "INSERT INTO source_snapshot (id, source_id, checksum, object_key)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(snapshot_id)
+        .bind(source_id)
+        .bind(&checksum)
+        .bind(&key)
+        .execute(&mut *transaction)
+        .await
+        .map_err(WorkerError::Database)?;
+        sqlx::query("UPDATE import_run SET snapshot_id = $2, updated_at = now() WHERE id = $1")
+            .bind(run_id)
+            .bind(snapshot_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(WorkerError::Database)?;
+        transaction.commit().await.map_err(WorkerError::Database)?;
+
+        tracing::info!(
+            %run_id,
+            %snapshot_id,
+            bytes = bytes.len(),
+            "worker: fetched a remote source into the snapshot"
+        );
+        Ok(snapshot_id)
+    }
+
     /// Claims and runs at most one job. Returns whether there was one.
     ///
     /// `run` is this in a loop; tests call it directly, so an integration test exercises the
@@ -190,23 +318,29 @@ impl Worker {
         if run.status == "cancelled" {
             return Ok(());
         }
-        let Some(snapshot_id) = run.snapshot_id else {
-            return Err(WorkerError::Domain(
-                "the run has no snapshot; nothing to read".to_string(),
-            ));
+        // A remote source has no uploaded snapshot: it is fetched once, here, and stored as
+        // the snapshot. That is what makes the run reproducible and the checksum meaningful —
+        // streaming the service straight into the parser would record neither (ADR-0027).
+        let snapshot_id = match run.snapshot_id {
+            Some(snapshot_id) => snapshot_id,
+            None => self.fetch_remote_snapshot(run_id, run.source_id).await?,
         };
         let snapshot = imports::load_snapshot(&self.pool, snapshot_id, run.source_id)
             .await
             .map_err(|problem| WorkerError::Domain(problem.detail))?;
 
-        let format = imports::source_format(&self.pool, run.source_id)
-            .await
-            .map_err(|problem| WorkerError::Domain(problem.detail))?;
-        if format != "geojson" {
-            // The adapters for shapefile, KML, GPX and PBF are their own chunk. Refusing by
-            // name beats writing an empty review queue and calling it success.
+        let (format, default_category) =
+            imports::source_format_and_category(&self.pool, run.source_id)
+                .await
+                .map_err(|problem| WorkerError::Domain(problem.detail))?;
+        if !crate::adapters::is_supported(&format) {
+            // Every value in the contract's enum has an adapter (X17); this arm is what a value
+            // added to the enum without one reaches, and it refuses by name rather than writing
+            // an empty review queue and calling it success.
             let message = format!(
-                "This source is {format}; only GeoJSON is read by the pipeline today. Convert the source, or wait for the format adapter."
+                "This source is {format}, which no adapter reads. Supported: GeoJSON, KML, GPX, \
+                 shapefile (zip), OSM PBF, CSV with a WKT column, and the remote WFS and ArcGIS \
+                 services."
             );
             processing::record_error(
                 &self.pool,
@@ -251,7 +385,15 @@ impl Worker {
         let key = snapshot.object_key.clone();
         let declared_checksum = snapshot.checksum.clone();
         let (sender, mut receiver) = tokio::sync::mpsc::channel::<Batch>(4);
-        let reader = tokio::task::spawn_blocking(move || read_features(&storage, &key, &sender));
+        let reader = tokio::task::spawn_blocking(move || {
+            read_features(
+                &storage,
+                &key,
+                &format,
+                default_category.as_deref(),
+                &sender,
+            )
+        });
 
         let mut total: i64 = 0;
         while let Some(batch) = receiver.recv().await {
@@ -554,6 +696,8 @@ enum Batch {
 fn read_features(
     storage: &Storage,
     key: &str,
+    format: &str,
+    default_category: Option<&str>,
     sender: &tokio::sync::mpsc::Sender<Batch>,
 ) -> Result<(), WorkerError> {
     use sha2::{Digest as _, Sha256};
@@ -567,9 +711,13 @@ fn read_features(
         }
     };
 
-    let mut reader = HashingReader {
+    // The hasher is shared, not owned: the reader is moved into the adapter, so a digest held by
+    // the reader would go with it. Every adapter consumes its reader completely, which is what
+    // makes the digest cover the whole object rather than a prefix.
+    let hasher = std::sync::Arc::new(std::sync::Mutex::new(Sha256::new()));
+    let reader = HashingReader {
         inner: response,
-        hasher: Sha256::new(),
+        hasher: std::sync::Arc::clone(&hasher),
     };
 
     let mut batch: Vec<Interpreted> = Vec::with_capacity(BATCH_FEATURES as usize);
@@ -588,13 +736,27 @@ fn read_features(
             .map_err(|_| WorkerError::Domain("the consumer stopped reading".to_string()))
     };
 
-    for item in crate::geojson::FeatureScanner::new(&mut reader) {
+    // One entry point for every format: an adapter yields GeoJSON feature bytes, so validation,
+    // conflation and promotion never learn which format produced a feature.
+    let features = match crate::adapters::open(format, Box::new(reader)) {
+        Ok(features) => features,
+        Err(error) => {
+            let message = error.to_string();
+            let _ = sender.blocking_send(Batch::Failure(message.clone()));
+            return Err(WorkerError::Domain(message));
+        }
+    };
+
+    let mut features = features;
+    // `for` consumes the box; the loop below needs it dropped before the digest is taken, and
+    // `drop` after a `for` is a no-op on a moved value — so it is iterated by `&mut`.
+    for item in features.by_ref() {
         match item {
             Ok(raw) => {
                 if batch.is_empty() {
                     batch_start = position;
                 }
-                let interpreted = crate::geojson::interpret(&raw, position);
+                let interpreted = crate::geojson::interpret(&raw, position, default_category);
                 batch.push(interpreted);
                 position += 1;
                 if batch.len() >= BATCH_FEATURES as usize {
@@ -612,23 +774,15 @@ fn read_features(
         send(&mut batch, batch_start)?;
     }
 
-    // The scanner stops at the closing `]` of the features array and never reads the
-    // trailing `}`. The checksum is of the whole object, so the rest is drained through the
-    // hasher — otherwise the digest covers a prefix and never matches the snapshot's.
-    let mut sink = [0_u8; 8192];
-    loop {
-        match std::io::Read::read(&mut reader, &mut sink) {
-            Ok(0) => break,
-            Ok(_) => continue,
-            Err(error) => {
-                let message = format!("reading the rest of the object failed: {error}");
-                let _ = sender.blocking_send(Batch::Failure(message.clone()));
-                return Err(WorkerError::Domain(message));
-            }
-        }
-    }
+    drop(features);
 
-    let checksum = hex::encode(reader.hasher.finalize());
+    let checksum = {
+        let digest = hasher
+            .lock()
+            .map(|hasher| hasher.clone().finalize())
+            .unwrap_or_else(|_| Sha256::new().finalize());
+        hex::encode(digest)
+    };
     let _ = sender.blocking_send(Batch::End { checksum });
     Ok(())
 }
@@ -640,14 +794,18 @@ const BATCH_FEATURES: u32 = myota_limits::MAX_PREPROCESS_BATCH_FEATURES;
 /// rather than of the bytes that were stored.
 struct HashingReader<R> {
     inner: R,
-    hasher: sha2::Sha256,
+    /// Shared with the caller, because the reader is moved into the adapter and the digest has
+    /// to outlive it.
+    hasher: std::sync::Arc<std::sync::Mutex<sha2::Sha256>>,
 }
 
 impl<R: std::io::Read> std::io::Read for HashingReader<R> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let read = self.inner.read(buffer)?;
         use sha2::Digest as _;
-        self.hasher.update(&buffer[..read]);
+        if let Ok(mut hasher) = self.hasher.lock() {
+            hasher.update(&buffer[..read]);
+        }
         Ok(read)
     }
 }
@@ -694,12 +852,12 @@ mod tests {
         use sha2::Digest as _;
         let mut reader = HashingReader {
             inner: std::io::Cursor::new(b"abc".to_vec()),
-            hasher: sha2::Sha256::new(),
+            hasher: std::sync::Arc::new(std::sync::Mutex::new(sha2::Sha256::new())),
         };
         let mut buffer = [0_u8; 8];
         let read = std::io::Read::read(&mut reader, &mut buffer).expect("reads");
         assert_eq!(&buffer[..read], b"abc");
-        let digest = hex::encode(reader.hasher.finalize());
+        let digest = hex::encode(reader.hasher.lock().expect("the hasher").clone().finalize());
         assert_eq!(
             digest,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
