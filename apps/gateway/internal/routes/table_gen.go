@@ -16,6 +16,7 @@ var Table = []Route{
 	{Prefix: "/v1/admin/awards/", Upstream: "activity", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/catalogue/", Upstream: "geodata", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/categories/", Upstream: "core", Audience: AudienceAdmin},
+	{Prefix: "/v1/admin/conflation-weights/", Upstream: "geodata", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/email-suppressions/", Upstream: "core", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/identity/", Upstream: "core", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/notifications/", Upstream: "core", Audience: AudienceAdmin},

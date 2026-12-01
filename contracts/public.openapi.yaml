@@ -5545,6 +5545,142 @@ paths:
           $ref: '#/components/responses/ProblemConflict'
         '422':
           $ref: '#/components/responses/ProblemUnprocessable'
+  /v1/admin/conflation-weights:
+    get:
+      operationId: geodata.conflationWeights.list
+      summary: List the configured conflation weights
+      description: |
+        How much each component of a proposed match counts — name similarity, proximity,
+        and whether the categories agree — per category, with an optional override per
+        programme.
+
+        Resolution when a candidate is scored: a row for this programme and this category,
+        then a row for the category applying to every programme, then the built-in
+        defaults, which this response carries so an interface does not have to hard-code
+        them. `conflation_candidate.reason.weightsFrom` says which one answered for a
+        given score.
+
+        The weights are **this service's** setting, not the programme's policy: `core`'s
+        policy catalogue is a closed vocabulary of award rules and cannot validate a
+        weight (ADR-0026).
+      tags:
+      - imports
+      security:
+      - adminBearer: []
+      - adminSession: []
+      responses:
+        '200':
+          description: The configured rows and the effective defaults.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflationWeightPage'
+              example:
+                items:
+                - categoryCode: lighthouse
+                  weights:
+                    name: 0.2
+                    distance: 0.2
+                    type: 0.6
+                  updatedAt: '2026-11-28T09:14:00Z'
+                - programmeId: 7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42
+                  categoryCode: summit
+                  weights:
+                    name: 0.3
+                    distance: 0.6
+                    type: 0.1
+                  updatedAt: '2026-11-29T16:02:00Z'
+                defaults:
+                  name: 0.5
+                  distance: 0.4
+                  type: 0.1
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+  /v1/admin/conflation-weights/{categoryCode}:
+    put:
+      operationId: geodata.conflationWeights.put
+      summary: Set the weights for a category
+      description: |
+        Creates or replaces one row. `programmeId` absent or `null` writes the
+        category-wide row; a programme id writes an override for that programme.
+
+        The three weights must each be in `[0, 1]` and sum to 1. The score is a weighted
+        average and the match threshold was chosen against one, so weights summing to more
+        than 1 would let every candidate clear the threshold — a review queue that approves
+        everything, silently.
+      tags:
+      - imports
+      security:
+      - adminBearer: []
+      - adminSession: []
+      parameters:
+      - name: categoryCode
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConflationWeightSet'
+            example:
+              programmeId: 7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42
+              weights:
+                name: 0.3
+                distance: 0.6
+                type: 0.1
+      responses:
+        '200':
+          description: The row as stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflationWeight'
+        '400':
+          description: The weights do not sum to 1, one is outside `[0, 1]`, or the code is not a category in the catalogue
+            — a weight for a code the catalogue does not carry is a setting that never applies.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+    delete:
+      operationId: geodata.conflationWeights.delete
+      summary: Remove a configured row
+      description: 'Deletes the row for that scope, so the next-scope-out applies again. A no-op when there was nothing to
+        delete: the state the caller asked for is the state after the call either way.'
+      tags:
+      - imports
+      security:
+      - adminBearer: []
+      - adminSession: []
+      parameters:
+      - name: categoryCode
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: programmeId
+        in: query
+        required: false
+        description: Omit to remove the category-wide row.
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: The row is gone, or was not there.
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
   /v1/admin/catalogue/operations:
     get:
       operationId: geodata.adminOperations.read
@@ -9564,6 +9700,75 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/Suppression'
+    ConflationWeights:
+      type: object
+      description: 'How much each component of a proposed match counts. The three sum to 1: the score is a weighted average,
+        and the match threshold was chosen against one.'
+      required:
+      - name
+      - distance
+      - type
+      properties:
+        name:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: The share of `pg_trgm`'s name similarity.
+        distance:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: The share of proximity, 1 at zero metres and 0 at the one-kilometre radius.
+        type:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: The share of "the categories agree".
+    ConflationWeight:
+      type: object
+      required:
+      - categoryCode
+      - weights
+      - updatedAt
+      properties:
+        programmeId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Absent or null when the row applies to every programme.
+        categoryCode:
+          type: string
+        weights:
+          $ref: '#/components/schemas/ConflationWeights'
+        updatedAt:
+          type: string
+          format: date-time
+    ConflationWeightPage:
+      type: object
+      required:
+      - items
+      - defaults
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConflationWeight'
+        defaults:
+          $ref: '#/components/schemas/ConflationWeights'
+          description: The built-in values that apply where no row does. Served so an interface can show the effective default
+            without hard-coding numbers that would drift.
+    ConflationWeightSet:
+      type: object
+      required:
+      - weights
+      properties:
+        programmeId:
+          type: string
+          format: uuid
+          description: Omit or send null to write the category-wide row.
+        weights:
+          $ref: '#/components/schemas/ConflationWeights'
     GeoJsonGeometry:
       type: object
       description: A GeoJSON geometry object. Validated against the programme's `geometryPolicy` for the category before it

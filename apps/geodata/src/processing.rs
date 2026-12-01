@@ -35,10 +35,104 @@ use crate::imports::Counts;
 const CONFLATION_RADIUS_METRES: f64 = 1000.0;
 /// The score at which a match is worth a human decision. Below it the candidate is new.
 const CONFLATION_THRESHOLD: f64 = 0.5;
-/// The weights, recorded in every `reason` payload so a score is reproducible.
-const WEIGHT_NAME: f64 = 0.5;
-const WEIGHT_DISTANCE: f64 = 0.4;
-const WEIGHT_TYPE: f64 = 0.1;
+
+/// How much each component of a proposed match counts.
+///
+/// The components are a convex combination — they sum to one — so the score is in `[0, 1]`
+/// and `CONFLATION_THRESHOLD` means the same thing whatever the weights are. A category's
+/// weights are a `conflation_weight` row; the built-in values below are what applies when
+/// nobody has configured one ([ADR-0026]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Weights {
+    /// The share of `pg_trgm`'s name similarity.
+    pub name: f64,
+    /// The share of proximity: 1 at zero metres, 0 at the radius.
+    pub distance: f64,
+    /// The share of "the categories agree".
+    pub kind: f64,
+}
+
+/// The weights used when no row applies: the values every score used before they were
+/// configurable, kept as the default because they are what the existing candidates were
+/// scored with and a comparison across a retune needs a fixed point.
+pub const DEFAULT_WEIGHTS: Weights = Weights {
+    name: 0.5,
+    distance: 0.4,
+    kind: 0.1,
+};
+
+/// Where the weights that scored a candidate came from.
+///
+/// Recorded verbatim in `conflation_candidate.reason`, because "why did this score 0.62\n/// when it scored 0.41 last month" has to be answerable after somebody retuned a category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeightsFrom {
+    /// A row for this programme and this category.
+    ProgrammeCategory,
+    /// A row for this category, applying to every programme.
+    Category,
+    /// The built-in constants.
+    Default,
+}
+
+impl WeightsFrom {
+    /// The wire spelling, for the `reason` payload.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProgrammeCategory => "programmeCategory",
+            Self::Category => "category",
+            Self::Default => "default",
+        }
+    }
+}
+
+/// The weights to score this programme's candidates in this category with.
+///
+/// Resolution is exact → category default → built-in, in one query rather than three
+/// round trips: `ORDER BY` puts the row that applies to the most specific scope first and
+/// `LIMIT 1` takes it. `programme_id IS NULL` matches the `NULL` that means "every
+/// programme", which is why the comparison is `IS NOT DISTINCT FROM`.
+pub async fn weights_for(
+    pool: &PgPool,
+    programme_id: Uuid,
+    category_code: &str,
+) -> Result<(Weights, WeightsFrom), sqlx::Error> {
+    let row = sqlx::query_as::<_, (f64, f64, f64, bool)>(
+        "SELECT weight_name::float8,
+                weight_distance::float8,
+                weight_type::float8,
+                programme_id IS NOT NULL AS scoped
+           FROM conflation_weight
+          WHERE category_code = $2
+            AND (programme_id = $1 OR programme_id IS NULL)
+          ORDER BY (programme_id IS NULL) ASC
+          LIMIT 1",
+    )
+    .bind(programme_id)
+    .bind(category_code)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(match row {
+        Some((name, distance, kind, true)) => (
+            Weights {
+                name,
+                distance,
+                kind,
+            },
+            WeightsFrom::ProgrammeCategory,
+        ),
+        Some((name, distance, kind, false)) => (
+            Weights {
+                name,
+                distance,
+                kind,
+            },
+            WeightsFrom::Category,
+        ),
+        None => (DEFAULT_WEIGHTS, WeightsFrom::Default),
+    })
+}
 
 /// What PostGIS says about one feature's geometry.
 pub struct Verdict {
@@ -369,9 +463,10 @@ pub async fn conflate(
 
     let distance_component = (1.0 - metres / CONFLATION_RADIUS_METRES).max(0.0);
     let type_component = if entity_type == category { 1.0 } else { 0.0 };
-    let score = (WEIGHT_NAME * name_similarity
-        + WEIGHT_DISTANCE * distance_component
-        + WEIGHT_TYPE * type_component)
+    let (weights, weights_from) = weights_for(pool, programme_id, category).await?;
+    let score = (weights.name * name_similarity
+        + weights.distance * distance_component
+        + weights.kind * type_component)
         .clamp(0.0, 1.0);
 
     if score < CONFLATION_THRESHOLD {
@@ -398,7 +493,13 @@ pub async fn conflate(
     .bind(serde_json::json!({
         "nameSimilarity": name_similarity,
         "centroidDistanceMetres": metres.round() as i64,
-        "weights": { "name": WEIGHT_NAME, "distance": WEIGHT_DISTANCE, "type": WEIGHT_TYPE },
+        "weights": {
+            "name": weights.name,
+            "distance": weights.distance,
+            "type": weights.kind,
+        },
+        // Which row answered, so a score stays explainable after the weights are retuned.
+        "weightsFrom": weights_from.as_str(),
         "typeAgrees": type_component > 0.0,
     }))
     .execute(pool)

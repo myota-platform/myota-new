@@ -102,6 +102,7 @@ mod api;
 mod entities;
 mod operations;
 mod sources;
+mod weights;
 
 /// Builds the router.
 pub fn router(state: AppState) -> Router {
@@ -114,6 +115,7 @@ pub fn router(state: AppState) -> Router {
         .merge(entities::routes())
         .merge(sources::routes())
         .merge(operations::routes())
+        .merge(weights::routes())
         // Bodies here are a few hundred bytes of JSON: an upload is a URL, not a file.
         // The limit is the service's own, because a service must not depend on a proxy for
         // its own memory safety.

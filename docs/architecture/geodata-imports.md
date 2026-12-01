@@ -149,7 +149,8 @@ SELECT e.id, ST_Distance(e.centroid, c.geom) AS metres
 ```
 conflation_candidate
   score         numeric      the computed similarity
-  reason jsonb { name: 0.82, distance_m: 38, name_weight: …, distance_weight: … }
+  reason jsonb { nameSimilarity, centroidDistanceMetres, weights {name, distance, type},
+                 weightsFrom: programmeCategory | category | default, typeAgrees }
   resolution    new | merge | skip | unresolved
 ```
 
@@ -157,12 +158,19 @@ The legacy system also persisted a `similarity` value on
 `conflation_candidate` (`geo/001_geodata_baseline.sql`), so the shape is familiar; what
 changes is that the reason is retained rather than implied, and the weights used are in it.
 
-**Where the weights come from, honestly:** they are constants today (0.5 name, 0.4
-distance, 0.1 type), recorded in every `reason`, and the same for every programme. The
-design says they belong to the programme's policy — "same name" means different things for
-a lighthouse and a mountain range — which needs `geodata` to hold a projection of `core`'s
-published policy versions, and that projection needs the event feed X14 records as
-missing. Until then, per-programme weights are a filed follow-up rather than a claim.
+**Where the weights come from:** a row in `conflation_weight`, resolved most-specific-first —
+this programme in this category, then this category for every programme, then the built-in
+constants (0.5 name, 0.4 distance, 0.1 type). Every `reason` records the weights used **and**
+which row answered (`weightsFrom`), so a score stays explainable after a retune.
+
+The weights are `geodata`'s, not `core`'s programme policy ([ADR-0026](../decisions/0026-conflation-weights-are-per-category.md)).
+The design originally put them in the programme's policy, on the grounds that "same name"
+means different things for a lighthouse and a mountain range — and that observation is right,
+but it is a statement about the *kind of place*, not about the programme. `core`'s policy
+catalogue is a closed vocabulary of award rules and cannot validate a weight, and delivering
+a weight inside a policy version would mean putting a geodata concept in `core` and waiting
+for the event feed to carry it. Per category, with a per-programme override, answers the
+lighthouse-versus-mountain case and needs neither.
 
 ### Stage 5 — Publish
 

@@ -322,3 +322,42 @@ CREATE INDEX IF NOT EXISTS geodata_audit_event_actor ON geodata_audit_event (act
 -- `sign part` call has no handle to sign with — the first version of the API returned it
 -- once and kept it in memory, which works until the replica that minted it restarts.
 ALTER TABLE upload_session ADD COLUMN IF NOT EXISTS upload_id text;
+
+-- ───────────────────────────────────────────────────────────────────────────────
+-- Conflation weights (X18, ADR-0026)
+-- ───────────────────────────────────────────────────────────────────────────────
+--
+-- How much each component of a proposed match counts: name similarity, distance, and
+-- agreement of the category. The algorithm is geodata's, so the tuning is too — storing it
+-- in `core`'s programme policy would put a geodata concept in a vocabulary validated for
+-- award rules, and would need the policy in an event payload before a score could be
+-- computed.
+--
+-- `programme_id` is nullable and means "every programme". Resolution is exact
+-- (programme, category) → category default (NULL, category) → the built-in constants in
+-- `processing.rs`, and the row that answered is recorded in every `conflation_candidate`
+-- reason, so a score stays reproducible after the weights are retuned.
+--
+-- The weights must sum to one: `CONFLATION_THRESHOLD` was chosen against a score in
+-- [0, 1] where the components are a convex combination. A row summing to 1.4 would make
+-- every candidate look like a match, silently.
+CREATE TABLE IF NOT EXISTS conflation_weight (
+    programme_id    uuid,
+    category_code   text          NOT NULL,
+    weight_name     numeric(4, 3) NOT NULL,
+    weight_distance numeric(4, 3) NOT NULL,
+    weight_type     numeric(4, 3) NOT NULL,
+    created_at      timestamptz   NOT NULL DEFAULT now(),
+    updated_at      timestamptz   NOT NULL DEFAULT now(),
+    CONSTRAINT conflation_weight_scale CHECK (
+        weight_name >= 0 AND weight_name <= 1
+        AND weight_distance >= 0 AND weight_distance <= 1
+        AND weight_type >= 0 AND weight_type <= 1),
+    CONSTRAINT conflation_weight_convex CHECK (
+        abs(weight_name + weight_distance + weight_type - 1) <= 0.002)
+);
+
+-- `NULLS NOT DISTINCT` (Postgres 15 and later): without it the index would not stop two
+-- rows that both apply to every programme, which is the one row every category has.
+CREATE UNIQUE INDEX IF NOT EXISTS conflation_weight_scope
+    ON conflation_weight (programme_id, category_code) NULLS NOT DISTINCT;

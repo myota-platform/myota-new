@@ -1260,6 +1260,14 @@ mechanisms rather than intentions.
 - **Conflation proposes; a human decides.** A match at or above 0.5 is written `unresolved`
   and blocks publication; below it the candidate is new and needs no decision. Every score
   carries its components and the weights that produced it.
+- **The weights are per category, with a per-programme override, and they live in `geodata`**
+  ([ADR-0026](docs/decisions/0026-conflation-weights-are-per-category.md)). `conflation_weight`
+  resolves `(programme, category)` → `(NULL, category)` → the constants in `processing.rs`, and
+  every `reason` records `weightsFrom` so a score stays explainable after a retune. The three
+  weights must sum to 1 — the score is a weighted average and the 0.5 threshold was chosen
+  against one — and that is a `CHECK` in the table as well as a `400` in the endpoint. Do not
+  move them into `core`'s programme policy: its rule catalogue is a closed vocabulary of award
+  rules and cannot validate a weight.
 - **Publication is one transaction per batch of at most 300.** Entities, provenance, the
   outbox events and the candidate states commit together. A failed batch publishes nothing —
   not a prefix of the events. A run publishes only when every candidate is decided.

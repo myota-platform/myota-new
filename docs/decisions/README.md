@@ -83,6 +83,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0023](0023-totp-is-the-only-second-factor.md) | TOTP is the only second factor; the contract does not name passkeys until four preconditions hold | accepted |
 | [0024](0024-a-grant-narrows-its-role.md) | A grant narrows its role's scopes and cannot widen them; the three dead narrowing columns are removed | accepted |
 | [0025](0025-a-programme-change-is-one-event-with-a-revision.md) | A change to a programme's cached inputs is one event carrying a revision, not two events or none | accepted |
+| [0026](0026-conflation-weights-are-per-category.md) | Conflation weights are per category with a per-programme override, owned by geodata | accepted |
 
 ## Open items
 
@@ -120,6 +121,7 @@ the rule should link back. The mapping:
 | 0023 | §11 Email flows and sessions · TOTP is the only second factor the contract offers |
 | 0024 | §2 Microservices · a grant narrows its role's scopes and can never widen them |
 | 0025 | §2 Microservices · a programme change is one event carrying a revision |
+| 0026 | §2 Microservices · conflation weights are per category, in geodata |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

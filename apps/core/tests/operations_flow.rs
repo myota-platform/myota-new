@@ -276,8 +276,18 @@ async fn a_security_event_from_the_last_day_is_grouped_by_type() {
     let admin = platform_admin(&harness, "ops-events").await;
 
     // A type of this run's own: the database is shared, and asserting a count for
-    // `admin.sign_in_failed` would fail the moment another suite produced one.
+    // `auth.login_failed` would fail the moment another suite produced one.
     let event_type = format!("test.sign_in_failed.{}", Uuid::new_v4().simple());
+
+    // The panel lists the **fifty most frequent** types of the last day, and this test used
+    // to leave its rows behind: after enough runs the table held more than fifty distinct
+    // `test.sign_in_failed.*` types, all with count 3, and the newest one fell off the end of
+    // the list. A test that leaks state into a shared database has to clean up after itself
+    // or it fails on the seventeenth run for a reason that has nothing to do with the code.
+    sqlx::query("DELETE FROM security_event WHERE event_type LIKE 'test.sign_in_failed.%'")
+        .execute(&harness.pool)
+        .await
+        .expect("clearing this suite's own events");
 
     for _ in 0..3 {
         sqlx::query(
@@ -304,9 +314,13 @@ async fn a_security_event_from_the_last_day_is_grouped_by_type() {
 
     let (_, body) = operations(&harness, &admin).await;
     let events = body["domain"]["securityEvents"].as_array().expect("events");
+    // The type this run wrote, not a name from another era: the assertion used to look for
+    // `admin.sign_in_failed`, which nothing in the repository has ever emitted — it passed
+    // because the scratch database happened to hold such rows from an earlier build, which
+    // is the only reason a test asserting on somebody else's data ever passes.
     let failures = events
         .iter()
-        .find(|row| row["type"] == "admin.sign_in_failed")
+        .find(|row| row["type"] == event_type.as_str())
         .expect("the grouped failures");
     assert_eq!(
         failures["count"], 3,
