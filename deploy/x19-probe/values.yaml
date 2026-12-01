@@ -10,12 +10,10 @@ services:
     enabled: false
   activity:
     enabled: false
-  # The gateway is on for the failing revision: its readiness probe checks `core`, which this
-  # probe namespace does not have, so it can never become ready — the exact condition X19 is
-  # about, produced without a bad image and without a database.
+  # Fixed: the gateway is off again. The next sync must deploy this revision with no manual
+  # step beyond the rollback that cleared the pending release.
   gateway:
-    enabled: true
-    replicas: 1
+    enabled: false
 api:
   enabled: false
 # The web placeholders are the one thing that becomes ready with nothing else running.
