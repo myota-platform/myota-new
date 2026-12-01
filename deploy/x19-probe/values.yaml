@@ -18,6 +18,9 @@ api:
   enabled: false
 # The web placeholders are the one thing that becomes ready with nothing else running.
 web:
+  # A tag that does not exist: the upgrade cannot become ready, and with `atomic` the release must
+  # roll back to the revision that was running.
+  image: nginx:0.0.0-x19-does-not-exist
   apps:
     participant-web:
       placeholder: true
