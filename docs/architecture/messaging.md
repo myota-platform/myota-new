@@ -185,6 +185,23 @@ no consumer group coordinator.
 aggregate lands on one partition and is applied in `seq` order. Cross-aggregate
 ordering is not promised, and nothing in the design needs it.
 
+**A long transaction cannot be overtaken.** `seq` is allocated at INSERT time, not at COMMIT
+time, so transaction A can take a lower `seq` and commit after B takes a higher one. The relay
+publishes a row only when its inserting transaction is certainly settled — older than the
+oldest transaction still in progress:
+
+```sql
+AND ops.transaction_settled(xmin, pg_current_snapshot())
+```
+
+`xmin` is a 32-bit `xid` that wraps and `pg_snapshot_xmin` returns the 64-bit `xid8`, so the
+comparison is not a plain integer compare: the function promotes the row's id into the
+reference's epoch and treats a frozen row (`xmin` = 2, after `VACUUM`) as settled by
+definition. The cost is a pause, not a correctness trade — while one long transaction is open,
+that partition publishes nothing rather than publishing past it. The risk was tracked as X5
+and closed by migration `002_settled_events`; `libs/ops/{rust,go}/tests/` hold the two-session
+test that provokes the race and fails without the predicate.
+
 **Consumer scaling.** Add replicas of the consumer service; each claims free
 partitions. If all 32 partitions are leased, throughput is capped — raise
 `PARTITIONS` in a migration, which is a bigger constant, not a redesign.

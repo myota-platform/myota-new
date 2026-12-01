@@ -16,12 +16,18 @@
 //! at the first gap is correct: a gap below the high-water mark is a trimmed row (already
 //! acked), and a gap above it is simply not published yet.
 //!
-//! ## What is deliberately not solved
+//! ## The long transaction, closed
 //!
-//! If A holds seq 1 uncommitted for a long time while B commits seq 2, the relay sees
-//! only seq 2 and publishes it. Closing that needs transaction-id bookkeeping or a
-//! settle delay, and both cost more than the problem currently does. Recorded as a
-//! finding rather than papered over.
+//! If A holds seq 1 uncommitted while B commits seq 2, the naive relay sees only seq 2 and
+//! publishes it — and when A commits, seq 1 is below the mark and never published. The pick
+//! now requires `ops.transaction_settled(xmin, pg_current_snapshot())`: a row is published
+//! only once its inserting transaction is older than the oldest transaction still in progress,
+//! so no still-running transaction can slip a lower seq in behind the high-water mark
+//! (migration 002; the epoch arithmetic lives there with its reasoning).
+//!
+//! The cost is a delay, not a correctness trade: while one long transaction is open, a
+//! partition publishes nothing rather than publishing past it. That is the right direction —
+//! a pause is recoverable, a skipped event is not.
 //!
 //! ## Concurrency
 //!
@@ -114,6 +120,8 @@ impl Store {
             "WITH picked AS ( \
                  SELECT seq FROM ops.outbox_event \
                  WHERE partition = $1 AND published_at IS NULL \
+                 /* X5: never publish past a transaction that could still commit a lower seq. */ \
+                 AND ops.transaction_settled(xmin, pg_current_snapshot()) \
                  ORDER BY seq LIMIT $2 \
                  FOR UPDATE SKIP LOCKED \
              ), updated AS ( \

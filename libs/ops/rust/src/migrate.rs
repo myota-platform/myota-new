@@ -9,8 +9,17 @@ use crate::{OpsError, Result};
 /// The `ops` DDL. A copy of `libs/ops/sql/`, made by `tools/gen_ops_sql.py`, because
 /// `include_str!` cannot reach outside the module. `--check` fails when a copy is stale,
 /// so the two languages cannot apply different schemas.
-const MIGRATIONS: &[(i32, &str, &str)] =
-    &[(1, "ops_schema", include_str!("../sql/001_ops_schema.sql"))];
+const MIGRATIONS: &[(i32, &str, &str)] = &[
+    (1, "ops_schema", include_str!("../sql/001_ops_schema.sql")),
+    // 002 adds `ops.transaction_settled`, which the relay uses so a long transaction cannot be
+    // overtaken by a later `seq` that commits first (X5). A new file rather than an edit to
+    // 001: an applied migration is immutable, and both migrators refuse a changed checksum.
+    (
+        2,
+        "settled_events",
+        include_str!("../sql/002_settled_events.sql"),
+    ),
+];
 
 /// Arbitrary but permanent: two binaries that disagree hold different locks and migrate
 /// concurrently, which is the failure the lock exists to prevent. The Go implementation

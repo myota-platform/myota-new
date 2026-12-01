@@ -34,8 +34,10 @@ import (
 // relay sees only seq 2 and publishes it. A can then commit seq 1 afterwards. The
 // high-water mark works at partition granularity, not per row, so this narrow window
 // remains. It is recorded as a finding rather than papered over: closing it needs
-// either transaction-id bookkeeping or a settle delay, and both cost more than the
-// problem currently does.
+// either transaction-id bookkeeping or a settle delay. X5 took the first: the pick
+// requires `ops.transaction_settled(xmin, pg_current_snapshot())`, so a row is published
+// only once its inserting transaction is older than the oldest transaction still in
+// progress and no still-running transaction can slip a lower seq in behind the mark.
 //
 // ## Concurrency
 //
@@ -142,6 +144,8 @@ func (s *Store) PublishPartition(ctx context.Context, partition int, limit int) 
 		WITH picked AS (
 			SELECT seq FROM ops.outbox_event
 			WHERE partition = $1 AND published_at IS NULL
+			  -- X5: never publish past a transaction that could still commit a lower seq.
+			  AND ops.transaction_settled(xmin, pg_current_snapshot())
 			ORDER BY seq
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
