@@ -21,6 +21,13 @@ rather than remembered:
                     GitRepo's, and two identical targets produce no BundleDeployment and no error.
   no client secret  the repository is public, so a clone needs no credential and the workspace
                     holds no secret.
+  atomic            the bundle sets `helm.atomic: true`. Without it a failed upgrade leaves the
+                    Helm release `pending-upgrade`, and every later sync fails with "another
+                    operation (install/upgrade/rollback) is in progress" while the corrected
+                    bundle cannot be applied over the unready workload — a two-sided deadlock
+                    that needed a manual rollback and a bundle-deployment delete to clear the
+                    first time it happened (X19). A rollback to the previous revision is always
+                    available: it was running a minute ago.
 
 Exit status is non-zero on any violation.
 """
@@ -105,6 +112,14 @@ def check_bundle(fleet_file: Path, chart_name: str, chart_version: str) -> None:
     if "clientSecretName" in document:
         fail(f"{label}: the bundle sets clientSecretName; this repository is public")
 
+    # ── a failed upgrade must roll back rather than wedge the release ───────────
+    if helm.get("atomic") is not True:
+        fail(
+            f"{label}: helm.atomic is not true. A failed upgrade then leaves the release "
+            f"pending-upgrade and Fleet refuses every later sync with \"another operation is in "
+            f"progress\" — see X19 and deploy/fleet/README.md, 'When a deploy fails'"
+        )
+
     # ── values files must exist, since Fleet reads them from the bundle ─────────
     if not document.get("defaultNamespace"):
         fail(f"{label}: defaultNamespace is not set")
@@ -136,7 +151,7 @@ def main() -> int:
     names = ", ".join(str(bundle.parent.relative_to(FLEET_DIRECTORY)) for bundle in bundles)
     print(
         f"OK: {len(bundles)} bundle(s) ({names}) pin {chart_name} {chart_version} from "
-        f"{CHART_REGISTRY_PREFIX}, with no vendored chart and no targets"
+        f"{CHART_REGISTRY_PREFIX}, with no vendored chart, no targets, and atomic upgrades"
     )
     return 0
 

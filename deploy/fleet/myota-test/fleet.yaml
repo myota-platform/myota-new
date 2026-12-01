@@ -50,6 +50,12 @@ helm:
   # The migration Job is a `post-install,post-upgrade` hook and a database takes longer than
   # a stateless service to become ready. Fleet's default timeout would give up mid-migration.
   timeoutSeconds: 900
+  # `--atomic`: a failed upgrade rolls back inside the Helm release, so the release is never
+  # left `pending-upgrade`. Without it a single CrashLoopBackOff wedges the environment — Helm
+  # refuses every later operation with "another operation is in progress", and Fleet cannot
+  # apply the corrected bundle while the broken one is unready (X19). A rollback is always
+  # better than a stuck release: the previous revision is known-good, because it was running.
+  atomic: true
   # The namespace and its contents were created before this bundle existed (`kubectl apply`
   # during F5). Without this, Helm refuses to adopt resources it did not create.
   takeOwnership: true

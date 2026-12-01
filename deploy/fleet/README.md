@@ -104,6 +104,79 @@ chart version, or the GitRepo's labels — bump `spec.forceSyncGeneration` on th
 treats an unchanged commit as an unchanged bundle and otherwise keeps the bundle it already
 built, which means a label change does not propagate.
 
+## When a deploy fails
+
+Every bundle sets `helm.atomic: true`, and `tools/check_fleet_bundles.py` fails when one does not.
+That is the difference between a failed deploy and a wedged environment.
+
+### What atomic buys
+
+`helm upgrade --wait` that times out leaves the release **`pending-upgrade`** with the unready
+resources applied. Helm then refuses every later operation on that release with
+
+```
+another operation (install/upgrade/rollback) is in progress
+```
+
+so Fleet cannot deploy the fix — and because the existing workload is unready, Fleet also refuses
+to apply a new bundle over it. A two-sided deadlock: the broken revision cannot succeed and the
+corrected one cannot land. This happened once while deploying `geodata`, and clearing it took a
+manual `helm rollback`, a delete of the pending release Secret and a delete of the
+BundleDeployment.
+
+With `atomic`, Helm rolls the release back inside the same operation. The previous revision is
+restored — it was running a minute earlier, so it is known-good — the release is `deployed`
+rather than pending, and the next sync is an ordinary upgrade.
+
+### The recovery, in order, if a release is ever stuck
+
+Stop and read `helm history` first: it says whether the last revision is `pending-upgrade`,
+`pending-rollback` or `failed`, and the three have different answers.
+
+```sh
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+NS=myota-test
+
+helm -n $NS history myota                 # find the last `deployed` revision number
+helm -n $NS rollback myota <revision>     # 1. go back to the revision that worked
+```
+
+If `rollback` itself refuses because a pending operation holds the release:
+
+```sh
+# 2. Delete the pending release record. This changes no workload — the Secret only records the
+#    release state, and the resources it names are already applied by Fleet. It is the step that
+#    looks destructive and is not.
+kubectl -n $NS delete secret -l owner=helm,status=pending-upgrade
+helm -n $NS status myota                  # now `deployed`
+```
+
+If Fleet still refuses to replace an unready workload:
+
+```sh
+# 3. Delete the Deployment, not the release. Fleet recreates it from the bundle on the next sync;
+#    pods, Services, PVCs and data are untouched. This is needed only when a pod is stuck in a
+#    state Helm's wait treats as terminal (CrashLoopBackOff with an image that will never pull).
+kubectl -n $NS delete deploy <name>
+
+# 4. Make Fleet rebuild the bundle from the current commit.
+kubectl -n myota patch gitrepo myota-test --type merge \
+  -p "{\"spec\":{\"forceSyncGeneration\":$(date +%s)}}"
+```
+
+Then fix the cause — a bad image digest in `deploy/fleet/<env>/values.yaml`, a crash-looping
+migration, a chart version that was never published — and let the ordinary flow deploy it. A
+deploy that failed and recovered without a manual step means `atomic` is working; a deploy that
+needs any of the steps above means the release was already pending before `atomic` was set, or
+something outside Helm's upgrade path failed.
+
+### Why not `helm uninstall`
+
+An uninstall deletes the release's resources, and `keepResources: true` plus the Namespace's
+`helm.sh/resource-policy: keep` is what keeps the databases through an accidental
+`kubectl delete gitrepo`. An uninstall is the one operation that would take the data with it;
+rollback never does.
+
 ## Two names for one namespace
 
 The Fleet workspace and the production environment are both called `myota`. Its workloads, its
