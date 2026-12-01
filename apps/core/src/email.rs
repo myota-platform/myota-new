@@ -149,8 +149,15 @@ pub fn render(template: &str, payload: &Value, base_url: &str) -> Result<Message
                 counts("merged"),
                 counts("new"),
             );
+            // A count in the subject only when there is one: "MyOTA import failed: 0" reads
+            // like a number that matters, and for a failed run it does not.
+            let subject = if counts("valid") == "0" {
+                format!("MyOTA import {status}")
+            } else {
+                format!("MyOTA import {status}: {} places", counts("valid"))
+            };
             Message {
-                subject: format!("MyOTA import {status}: {}", counts("valid")),
+                subject,
                 text: format!(
                     "An import into the catalogue finished with status {status}.\n\n\
                      Run: {run_id}\n\
