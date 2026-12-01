@@ -2338,7 +2338,8 @@ paths:
         `import.completed` from here.
       tags: [geodata-internal]
       x-internal: true
-      security: []
+      security:
+        - serviceBearer: []
       parameters:
         - $ref: '../shared/components.yaml#/components/parameters/EventCursor'
         - $ref: '../shared/components.yaml#/components/parameters/EventLimit'
@@ -2374,7 +2375,8 @@ paths:
       summary: Report a consumer's position
       tags: [geodata-internal]
       x-internal: true
-      security: []
+      security:
+        - serviceBearer: []
       x-idempotency: not-applicable
       x-idempotency-reason: The recorded position is monotonic; a lower seq is ignored.
       requestBody:

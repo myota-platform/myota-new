@@ -30,6 +30,7 @@ import (
 	"github.com/myota-platform/myota-new/apps/activity/internal/s3"
 	"github.com/myota-platform/myota-new/apps/activity/internal/upstream"
 	"github.com/myota-platform/myota-new/apps/activity/internal/worker"
+	"github.com/myota-platform/myota-new/libs/ops"
 	"github.com/myota-platform/myota-new/libs/session"
 )
 
@@ -43,6 +44,42 @@ var version = "dev"
 
 // errVersion is returned by run when the caller asked for the version.
 var errVersion = errors.New("version requested")
+
+// relay publishes outbox events until the context is cancelled.
+//
+// One replica per database: `Partitions` is 16 and one claim per second walks them
+// round-robin, which is right at this volume. Scaling is `replicas`, not a code change.
+// Cancellation stops between passes and then drains once, so a deploy does not leave a batch
+// for the next replica to find.
+func relay(ctx context.Context, store *ops.Store, log *slog.Logger) {
+	log.Info("relay started")
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			published, err := store.RelayDrain(context.WithoutCancel(ctx), 500)
+			if err != nil {
+				log.Error("the final drain failed", "error", err)
+			} else {
+				log.Info("relay drained", "published", published)
+			}
+			return
+		case <-ticker.C:
+			published, err := store.RelayOnce(ctx, 500)
+			if err != nil {
+				// Logged and retried: the outbox is durable, and a relay that exits on a
+				// transient error leaves its partition leased until the lease expires.
+				log.Error("a relay pass failed", "error", err)
+				continue
+			}
+			if published > 0 {
+				log.Debug("relay published", "published", published)
+			}
+		}
+	}
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -66,6 +103,7 @@ func run() error {
 //
 //	activity            serve HTTP
 //	activity worker     claim `award.evaluate` jobs
+//	activity relay      publish outbox events, then idle
 //	activity --version  print the build and exit
 func runWith(args []string) error {
 	mode := "serve"
@@ -75,6 +113,8 @@ func runWith(args []string) error {
 			return errVersion
 		case "worker":
 			mode = "worker"
+		case "relay":
+			mode = "relay"
 		}
 	}
 
@@ -118,6 +158,18 @@ func runWith(args []string) error {
 		Awards:      awards.New(pool, storage),
 		Verifier:    verifier,
 		Log:         log,
+		// The outbox read side, for `/internal/events`. The same store the worker claims
+		// jobs from; the feed only reads.
+		Events: ops.New(pool),
+	}
+
+	if mode == "relay" {
+		// The publish half of the outbox: `published_at` in seq order under a partition lease,
+		// which is what makes `GET /internal/events` readable without a consumer losing a row
+		// whose transaction committed late (X21, ADR-0004).
+		relay(ctx, ops.New(pool), log)
+		log.Info("relay stopped")
+		return nil
 	}
 
 	if mode == "worker" {

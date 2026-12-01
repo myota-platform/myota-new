@@ -45,7 +45,57 @@ type Audience string
 const (
 	AudienceParticipant Audience = "participant"
 	AudienceAdmin       Audience = "admin"
+	// AudienceService is a service token: no account, no session, a `svc` claim naming
+	// the calling service instead. Sixty-second lifetime, minted by `core` at
+	// `POST /internal/token`. It is not a session and never reaches the gateway, which
+	// has no route for `/internal/**`.
+	AudienceService Audience = "service"
 )
+
+// serviceClaims is the token shape `core` mints for a peer service.
+type serviceClaims struct {
+	Service string `json:"svc"`
+	jwt.RegisteredClaims
+}
+
+// VerifyService checks a service token and returns the calling service's name.
+//
+// Separate from Verify rather than a branch inside it: a service token has no subject and
+// no session, so the session checks would refuse it — and accepting a token with neither as
+// a session is the last thing a verifier should do. The audience is pinned to `service`
+// here, so an administrator's session token cannot be presented as a service credential.
+func (v *Verifier) VerifyService(ctx context.Context, tokenString string) (string, error) {
+	if v.issuer == "" {
+		return "", fmt.Errorf("%w: no issuer configured", ErrNoKey)
+	}
+
+	parsed, err := jwt.ParseWithClaims(tokenString, &serviceClaims{}, func(token *jwt.Token) (any, error) {
+		kid, _ := token.Header["kid"].(string)
+		return v.keys.Key(ctx, kid)
+	},
+		jwt.WithValidMethods([]string{"EdDSA"}),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(v.issuer),
+		jwt.WithAudience(string(AudienceService)),
+		jwt.WithTimeFunc(v.now),
+		jwt.WithLeeway(v.leeway),
+	)
+	if err != nil {
+		if errors.Is(err, ErrNoKey) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %w", ErrInvalidToken, err)
+	}
+
+	parsedClaims, ok := parsed.Claims.(*serviceClaims)
+	if !ok || !parsed.Valid {
+		return "", fmt.Errorf("%w: claims are not a service token", ErrInvalidToken)
+	}
+	if parsedClaims.Service == "" {
+		return "", fmt.Errorf("%w: no service name", ErrInvalidToken)
+	}
+	return parsedClaims.Service, nil
+}
 
 // Identity is what the gateway needs from a verified token. Nothing else is
 // exposed, because every additional field is a field some caller will start

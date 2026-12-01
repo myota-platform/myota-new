@@ -102,6 +102,7 @@ async fn attach_peer(mut request: Request, next: axum::middleware::Next) -> Resp
 
 mod api;
 mod entities;
+mod events;
 mod operations;
 mod sources;
 mod weights;
@@ -118,6 +119,7 @@ pub fn router(state: AppState) -> Router {
         .merge(sources::routes())
         .merge(operations::routes())
         .merge(weights::routes())
+        .merge(events::routes())
         // Bodies here are a few hundred bytes of JSON: an upload is a URL, not a file.
         // The limit is the service's own, because a service must not depend on a proxy for
         // its own memory safety.
@@ -196,6 +198,14 @@ pub(crate) async fn require(
     programme: Option<uuid::Uuid>,
 ) -> Result<crate::auth::Principal, Problem> {
     state.guard.require_admin(headers, scope, programme).await
+}
+
+/// Resolves the caller as a **service**, for `/internal/events`.
+pub(crate) async fn require_service(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<String, Problem> {
+    state.guard.require_service(headers).await
 }
 
 /// A run's programme, for scoping the authorisation question to it.

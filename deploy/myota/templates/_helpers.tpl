@@ -271,3 +271,67 @@ the same link a handler would have written.
 - name: RUST_LOG
   value: {{ $core.logLevel | quote }}
 {{- end }}
+
+{{- /*
+The environment `activity` needs: database, `core`, Silo, the JWKS and the log level.
+
+One definition for the API, the worker and the relay. The worker's copy was inline and the relay
+would have been a third; three copies of a required environment is three chances to forget a
+variable the process refuses to start without.
+*/ -}}
+{{- define "myota.activity.env" -}}
+{{- $activity := .activity }}
+- name: ACTIVITY_LISTEN_ADDR
+  value: "0.0.0.0:{{ $activity.port }}"
+- name: ACTIVITY_DB_HOST
+  value: {{ $activity.database.host | quote }}
+- name: ACTIVITY_DB_PORT
+  value: {{ $activity.database.port | quote }}
+- name: ACTIVITY_DB_NAME
+  value: {{ $activity.database.name | quote }}
+- name: ACTIVITY_DB_USER
+  value: {{ $activity.database.user | quote }}
+- name: ACTIVITY_DB_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $activity.database.secretName }}
+      key: {{ $activity.database.secretKey }}
+- name: ACTIVITY_CORE_URL
+  value: {{ $activity.coreUrl | quote }}
+- name: ACTIVITY_GEODATA_URL
+  value: {{ $activity.geodataUrl | quote }}
+- name: ACTIVITY_TOKEN_ISSUER
+  value: "myota-core"
+- name: ACTIVITY_JWKS_TTL_SECONDS
+  value: {{ $activity.jwksTTLSeconds | default 60 | quote }}
+{{- with $activity.storage }}
+{{- if .endpoint }}
+- name: ACTIVITY_S3_ENDPOINT
+  value: {{ .endpoint | quote }}
+- name: ACTIVITY_S3_SIGNING_ENDPOINT
+  value: {{ .signingEndpoint | quote }}
+- name: ACTIVITY_S3_REGION
+  value: {{ .region | quote }}
+- name: ACTIVITY_S3_BUCKET_RECORDS
+  value: {{ .bucketRecords | quote }}
+- name: ACTIVITY_S3_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secretName }}
+      key: access-key
+- name: ACTIVITY_S3_SECRET_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .secretName }}
+      key: secret-key
+{{- end }}
+{{- end }}
+- name: ACTIVITY_SERVICE_CLIENTS
+  valueFrom:
+    secretKeyRef:
+      name: {{ $activity.serviceClientsSecretName }}
+      key: clients.json
+      optional: true
+- name: ACTIVITY_LOG_LEVEL
+  value: {{ $activity.logLevel | quote }}
+{{- end }}

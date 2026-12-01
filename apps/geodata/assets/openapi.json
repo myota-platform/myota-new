@@ -3540,7 +3540,11 @@
           "geodata-internal"
         ],
         "x-internal": true,
-        "security": [],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
         "parameters": [
           {
             "$ref": "../shared/components.yaml#/components/parameters/EventCursor"
@@ -3597,7 +3601,11 @@
           "geodata-internal"
         ],
         "x-internal": true,
-        "security": [],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
         "x-idempotency": "not-applicable",
         "x-idempotency-reason": "The recorded position is monotonic; a lower seq is ignored.",
         "requestBody": {

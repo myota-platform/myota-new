@@ -6111,7 +6111,11 @@
           "core-internal"
         ],
         "x-internal": true,
-        "security": [],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
         "parameters": [
           {
             "$ref": "../shared/components.yaml#/components/parameters/EventCursor"
@@ -6167,7 +6171,11 @@
           "core-internal"
         ],
         "x-internal": true,
-        "security": [],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
         "x-idempotency": "not-applicable",
         "x-idempotency-reason": "The recorded position is monotonic; a lower seq is ignored.",
         "requestBody": {
@@ -6204,7 +6212,11 @@
           "core-internal"
         ],
         "x-internal": true,
-        "security": [],
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
         "x-idempotency": "not-applicable",
         "x-idempotency-reason": "A read; POST exists only to carry a structured body.",
         "requestBody": {

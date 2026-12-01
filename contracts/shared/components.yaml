@@ -42,6 +42,16 @@ components:
         Participant refresh session cookie. `__Host-` forces Secure, forbids
         Domain, and pins the path to `/`, so the two audiences cannot overwrite
         each other in one browser.
+    serviceBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Service token: `aud=service`, sixty-second lifetime, minted by `core` at
+        `POST /internal/token` from a credential in `clients.json`. Not a session — it has no
+        account and no session id — and it never reaches the gateway, which has no route for
+        `/internal/**`. Used by one service asking another a question it cannot answer alone
+        (ADR-0013).
     adminSession:
       type: apiKey
       in: cookie

@@ -45,11 +45,48 @@ async fn run() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         Some("worker") => worker().await,
+        Some("relay") => relay().await,
         Some("serve") | None => serve().await,
         Some(other) => Err(format!(
-            "{other:?} is not a command; use `geodata`, `geodata worker` or `geodata --version`"
+            "{other:?} is not a command; use `geodata`, `geodata worker`, `geodata relay` or `geodata --version`"
         )
         .into()),
+    }
+}
+
+/// Publishes outbox events until told to stop.
+///
+/// The same loop as `core`'s, against this database's outbox. Setting `published_at` in seq
+/// order under a partition lease is what makes `GET /internal/events` readable without a
+/// consumer losing the row whose transaction committed late (X21, ADR-0004).
+async fn relay() -> Result<(), Box<dyn Error>> {
+    initialise_tracing();
+    let config = Config::from_env()?;
+    let pool = myota_geodata::db::connect(&config.database_url).await?;
+    let store = myota_ops::Store::new(pool.clone());
+
+    tracing::info!("relay started");
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            () = shutdown_signal() => {
+                tracing::info!("relay stopping; draining once");
+                match store.relay_drain(500).await {
+                    Ok(published) => tracing::info!(published, "relay drained"),
+                    Err(error) => tracing::error!(%error, "the final drain failed"),
+                }
+                return Ok(());
+            }
+            _ = interval.tick() => {
+                match store.relay_once(500).await {
+                    Ok(published) if published > 0 => tracing::debug!(published, "relay published"),
+                    Ok(_) => {}
+                    Err(error) => tracing::error!(%error, "a relay pass failed"),
+                }
+            }
+        }
     }
 }
 

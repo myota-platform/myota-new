@@ -56,6 +56,9 @@ type API struct {
 	Awards      Awards
 	Verifier    *session.Verifier
 	Log         *slog.Logger
+	// Events is the outbox read side, for `/internal/events`. Nil in a test that does not
+	// exercise the feed; a nil store answers 500 rather than panicking.
+	Events EventLog
 }
 
 // Router builds the mux.
@@ -63,6 +66,13 @@ func (a *API) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
 	mux.HandleFunc("GET /readyz", a.health)
+	// The same readiness under the path the gateway and the chart probe already use for
+	// every other service.
+	mux.HandleFunc("GET /internal/healthz", a.internalHealth)
+	mux.HandleFunc("GET /internal/openapi.json", a.contract)
+	// The event feed: the read side of this service's outbox, for a peer service.
+	mux.HandleFunc("GET /internal/events", a.events)
+	mux.HandleFunc("POST /internal/events/ack", a.ackEvents)
 	mux.Handle("GET /v1/activations", a.participant(a.list))
 	mux.Handle("POST /v1/activations", a.participant(a.start))
 	mux.Handle("GET /v1/activations/{id}", a.participant(a.read))

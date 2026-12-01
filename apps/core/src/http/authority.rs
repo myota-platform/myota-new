@@ -37,6 +37,7 @@ pub(crate) fn routes() -> Router<AppState> {
             delete(revoke_role),
         )
         .route("/internal/authorize", post(authorize))
+        .route("/internal/introspect", post(introspect))
         .route("/internal/callsigns/verify", post(verify_callsign))
         .route("/internal/token", post(service_token))
 }
@@ -169,6 +170,82 @@ async fn revoke_role(
 // ── the internal surface ──────────────────────────────────────────────────────
 
 /// `POST /internal/authorize`
+/// `POST /internal/introspect`
+///
+/// Resolves an account's effective scopes for one question, for a peer service that wants the
+/// whole picture rather than a yes/no. `POST` because the body is structured, not because it
+/// changes anything.
+async fn introspect(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: Result<Json<IntrospectionBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    let _caller = service_caller(&state, &headers)?;
+    let Json(body) = body.map_err(body_problem)?;
+
+    let authority = Authority { pool: &state.pool };
+    let status = sqlx::query_scalar::<_, String>("SELECT status::text FROM account WHERE id = $1")
+        .bind(body.account_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "reading an account for introspection");
+            Problem::new(
+                ProblemType::Internal,
+                "The service could not complete the request.",
+            )
+        })?
+        .ok_or_else(|| Problem::new(ProblemType::NotFound, "No account with that id."))?;
+
+    let scopes = authority
+        .scopes(body.account_id, body.programme_id)
+        .await
+        .map_err(authority_problem)?;
+
+    // The audience is a property of what the account holds, not of a column: an account with an
+    // open grant carrying at least one scope is an administrator, which is the same rule every
+    // administrator route already applies.
+    let audience = if account_holds_a_role_with_scopes(&state, body.account_id).await? {
+        "admin"
+    } else {
+        "participant"
+    };
+
+    Ok(Json(serde_json::json!({
+        "accountId": body.account_id,
+        "active": status == "active",
+        "audience": audience,
+        "scopes": scopes.scopes,
+    }))
+    .into_response())
+}
+
+/// Whether the account has any open grant whose role carries a scope.
+async fn account_holds_a_role_with_scopes(
+    state: &AppState,
+    account_id: Uuid,
+) -> Result<bool, Problem> {
+    let holds = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+             SELECT 1 FROM account_role r
+               JOIN role_definition d ON d.role_code = r.role_code
+              WHERE r.account_id = $1
+                AND r.valid_to IS NULL
+                AND cardinality(d.scopes) > 0)",
+    )
+    .bind(account_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "reading an account's roles for introspection");
+        Problem::new(
+            ProblemType::Internal,
+            "The service could not complete the request.",
+        )
+    })?;
+    Ok(holds)
+}
+
 async fn authorize(
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
@@ -261,7 +338,10 @@ async fn service_token(
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 /// Resolves the calling service from its bearer token.
-fn service_caller(state: &AppState, headers: &axum::http::HeaderMap) -> Result<String, Problem> {
+pub(crate) fn service_caller(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Result<String, Problem> {
     let value = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -370,6 +450,14 @@ struct GrantRequest {
     programme_id: Option<Uuid>,
     /// The narrowing. Absent or empty means the role's scopes in full.
     scopes: Option<Vec<String>>,
+}
+
+/// `{"accountId": "...", "programmeId": null}`
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IntrospectionBody {
+    account_id: Uuid,
+    programme_id: Option<Uuid>,
 }
 
 /// `{"accountId": "...", "scope": "...", "programmeId": null, "sessionId": null}`

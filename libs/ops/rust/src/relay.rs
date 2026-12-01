@@ -68,15 +68,22 @@ impl Store {
     pub async fn claim_partition(&self) -> Result<Option<PartitionLease>> {
         self.ensure_partition_rows().await?;
 
+        // Ordered by `updated_at` — least recently worked, not lowest number. Ordering by
+        // `partition` would make every relay claim partition 0, release it, and claim it again,
+        // so the higher partitions would starve.
+        //
+        // The comment lives **here** and not in the SQL string: a `--` comment inside a Rust
+        // string literal that continues across lines swallows every line after it (the `\`
+        // joins them onto one SQL line), so the statement arrived at PostgreSQL truncated and
+        // failed with "syntax error at end of input". Nothing caught it because the conformance
+        // suite drives `relay_drain`, which uses a different query, and no service had ever run
+        // `relay_once` in earnest — which is exactly what X21 was filed about.
         let row = sqlx::query(
             "UPDATE ops.outbox_partition \
              SET lease_owner = $1, lease_until = $2, updated_at = now() \
              WHERE partition = ( \
                  SELECT partition FROM ops.outbox_partition \
                  WHERE lease_until IS NULL OR lease_until < now() \
-                 -- Least recently worked, not lowest number: ordering by id would make \
-                 -- every relay claim partition 0, release it, and claim it again, so the \
-                 -- higher partitions would starve. \
                  ORDER BY updated_at, partition \
                  FOR UPDATE SKIP LOCKED \
                  LIMIT 1) \
@@ -88,7 +95,11 @@ impl Store {
         .await?;
 
         Ok(row.map(|row| PartitionLease {
-            partition: row.get::<i16, _>("partition"),
+            // `ops.outbox_partition.partition` is `integer`, not `smallint`: decoding it as
+            // `i16` fails at runtime with "not compatible with SQL type INT4", and did — this
+            // query had never reached a database before X21 deployed a relay. The cast matches
+            // what `publish_partition` and `read_events` already do in the other direction.
+            partition: row.get::<i32, _>("partition") as i16,
             owner: row.get::<String, _>("lease_owner"),
             expires_at: row.get::<DateTime<Utc>, _>("lease_until"),
             last_seq: row.get::<i64, _>("last_seq"),

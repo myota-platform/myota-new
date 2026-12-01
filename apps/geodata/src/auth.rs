@@ -200,6 +200,54 @@ impl Verifier {
         })
     }
 
+    /// Verifies a **service** token and returns the calling service's name.
+    ///
+    /// Separate from [`Verifier::verify`] rather than a branch inside it: a service token has
+    /// no `sub` and no `sid`, so the session path would refuse it — and accepting a token with
+    /// neither as a session is the last thing a verifier should do. The audience is pinned to
+    /// `service`, so an administrator's session token cannot be presented as a service
+    /// credential, which is the direction an attacker would try.
+    pub async fn verify_service(&self, token: &str) -> Result<String, AuthError> {
+        let (header, claims, signature) = split_as::<ServiceClaims>(token)?;
+        if header.alg != "EdDSA" {
+            return Err(AuthError::Invalid(format!(
+                "the algorithm is {:?}, and only EdDSA is accepted",
+                header.alg
+            )));
+        }
+        if claims.iss != self.issuer {
+            return Err(AuthError::WrongIssuer(claims.iss));
+        }
+        if claims.aud != "service" {
+            return Err(AuthError::Invalid(format!(
+                "the token's audience is {:?}, and this route requires a service token",
+                claims.aud
+            )));
+        }
+        let now = Utc::now().timestamp();
+        if claims.exp + LEEWAY_SECONDS < now {
+            return Err(AuthError::Invalid("the token has expired".to_string()));
+        }
+
+        let key = self.key(&header.kid).await?;
+        let signing_input = format!(
+            "{}.{}",
+            token.split('.').next().unwrap_or_default(),
+            part(token, 1)
+        );
+        key.verify_strict(
+            signing_input.as_bytes(),
+            &Signature::from_slice(&signature)
+                .map_err(|error| AuthError::Invalid(error.to_string()))?,
+        )
+        .map_err(|_| AuthError::Invalid("the signature does not match".to_string()))?;
+
+        // The `svc` claim names the caller. It is read from the same struct as `aud` because
+        // a service token carries both and neither is optional.
+        let caller = claims.svc.clone().filter(|value| !value.is_empty());
+        caller.ok_or_else(|| AuthError::Invalid("the token names no service".to_string()))
+    }
+
     /// Returns the key for `kid`, refetching when it is unknown or the cache is old.
     async fn key(&self, kid: &str) -> Result<VerifyingKey, AuthError> {
         {
@@ -277,6 +325,17 @@ struct Claims {
     exp: i64,
 }
 
+/// The claims a **service** token carries. No `sub` and no `sid`: a service is not an
+/// account, and a token that had both would be a token this service has never seen.
+#[derive(Debug, Deserialize)]
+struct ServiceClaims {
+    iss: String,
+    aud: String,
+    #[serde(default)]
+    svc: Option<String>,
+    exp: i64,
+}
+
 #[derive(Debug, Deserialize)]
 struct Jwks {
     keys: Vec<Jwk>,
@@ -295,6 +354,17 @@ fn part(token: &str, index: usize) -> String {
 }
 
 fn split(token: &str) -> Result<(Header, Claims, Vec<u8>), AuthError> {
+    split_as::<Claims>(token)
+}
+
+/// Splits a compact JWS and decodes its payload into `T`.
+///
+/// Generic because two token shapes travel this route: a session (subject and session id) and
+/// a service token (a `svc` name and no subject). One parser, two claim types, so the base64
+/// and segment checks exist once.
+fn split_as<T: serde::de::DeserializeOwned>(
+    token: &str,
+) -> Result<(Header, T, Vec<u8>), AuthError> {
     let mut parts = token.split('.');
     let (Some(header), Some(payload), Some(signature)) = (parts.next(), parts.next(), parts.next())
     else {
@@ -311,7 +381,7 @@ fn split(token: &str) -> Result<(Header, Claims, Vec<u8>), AuthError> {
     };
     let header: Header = serde_json::from_slice(&decode(header)?)
         .map_err(|error| AuthError::Invalid(error.to_string()))?;
-    let claims: Claims = serde_json::from_slice(&decode(payload)?)
+    let claims: T = serde_json::from_slice(&decode(payload)?)
         .map_err(|error| AuthError::Invalid(error.to_string()))?;
     Ok((header, claims, decode(signature)?))
 }
@@ -536,6 +606,37 @@ impl Guard {
             ));
         }
         Ok(principal)
+    }
+
+    /// Resolves a **service** caller from the bearer token, for `/internal/**`.
+    ///
+    /// A service token is not a session: it has no subject and no session id, so the ordinary
+    /// path would refuse it. The audience is pinned to `service` by
+    /// [`Verifier::verify_service`], so an administrator's token cannot be presented here.
+    pub async fn require_service(
+        &self,
+        headers: &axum::http::HeaderMap,
+    ) -> Result<String, Problem> {
+        let value = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        let token = value
+            .strip_prefix("Bearer ")
+            .or_else(|| value.strip_prefix("bearer "))
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| {
+                Problem::new(
+                    ProblemType::Unauthorized,
+                    "A service token is required for this route.",
+                )
+            })?;
+
+        self.verifier.verify_service(token).await.map_err(|error| {
+            tracing::warn!(%error, "a service token was refused");
+            Problem::new(ProblemType::Unauthorized, "The service token is not valid.")
+        })
     }
 
     /// Resolves the caller without requiring an audience: public reads that behave

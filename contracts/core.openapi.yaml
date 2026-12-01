@@ -4208,7 +4208,8 @@ paths:
         server, no stream, and no second durable log to keep in agreement.
       tags: [core-internal]
       x-internal: true
-      security: []
+      security:
+        - serviceBearer: []
       parameters:
         - $ref: '../shared/components.yaml#/components/parameters/EventCursor'
         - $ref: '../shared/components.yaml#/components/parameters/EventLimit'
@@ -4246,7 +4247,8 @@ paths:
         ignored, so a stale replica cannot move the floor backwards.
       tags: [core-internal]
       x-internal: true
-      security: []
+      security:
+        - serviceBearer: []
       x-idempotency: not-applicable
       x-idempotency-reason: The recorded position is monotonic; a lower seq is ignored.
       requestBody:
@@ -4277,7 +4279,8 @@ paths:
         repeat.
       tags: [core-internal]
       x-internal: true
-      security: []
+      security:
+        - serviceBearer: []
       x-idempotency: not-applicable
       x-idempotency-reason: A read; POST exists only to carry a structured body.
       requestBody:

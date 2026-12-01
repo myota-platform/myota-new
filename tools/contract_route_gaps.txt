@@ -6,7 +6,7 @@
 # list can only shrink. Regenerate with `--update` after deciding what a line means;
 # never to make a build pass.
 #
-# 58 gap(s), grouped by the chunk that owns them. X14 (#36) is the issue that asked
+# 49 gap(s), grouped by the chunk that owns them. X14 (#36) is the issue that asked
 # for this file; the chunks below are where the work lives.
 #
 #   X26 (#57)  internal surface parity — the event feed X21 relays into, and the
@@ -24,9 +24,6 @@
 
 ## core
 
-core GET /internal/events # X26 · the feed X21's relay publishes into; nothing serves it yet
-core POST /internal/events/ack # X26 · same feed; the consumer's acknowledgement is what stops replays
-core POST /internal/introspect # X26 · the signed introspection response `/internal/authorize` is documented to return
 core GET /v1/me/notifications # P9 · the notification ledger has a writer and no participant reader
 core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what they were sent as read
 core GET /v1/admin/notifications # A16 · delivery ledger visible only to SQL
@@ -41,8 +38,6 @@ core GET /v1/admin/identity/admins/{}/audit # A16 · `security_event` is append-
 
 ## geodata
 
-geodata GET /internal/events # X26 · the same feed, for the service that consumes geodata events
-geodata POST /internal/events/ack # X26 · the same feed
 geodata GET /v1/proposals # A17 · participant proposals have a table and no API
 geodata POST /v1/proposals # A17 · there is no way for a participant to propose a place
 geodata GET /v1/proposals/{} # A17 · nor to read the one they proposed
@@ -65,10 +60,6 @@ geodata GET /v1/admin/sources/{}/snapshots # A19 · `source_snapshot` is written
 
 ## activity
 
-activity GET /internal/events # X26 · the same feed
-activity POST /internal/events/ack # X26 · the same feed
-activity GET /internal/healthz # X26 · the other two services serve it; this one serves /healthz only
-activity GET /internal/openapi.json # X26 · activity does not serve its own contract, so the composer cannot check it
 activity POST /v1/activations/{}/log-imports # X17 · the ADIF upload that issue already owns
 activity GET /v1/activations/{}/log-imports # X17 · and its listing
 activity GET /v1/log-imports/{} # X17 · and the import's state

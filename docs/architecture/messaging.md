@@ -336,6 +336,36 @@ partition = fnv1a64(subject) % PARTITIONS
 `account:44a1…`. Two events about the same aggregate are therefore always ordered
 relative to each other.
 
+## The relay, deployed
+
+Every service with an outbox runs a `relay` mode as its own Deployment (`core-relay`,
+`geodata-relay`, `activity-relay`), one replica each. What "publishing" means without a broker is
+setting `published_at` in ascending `seq` order under a partition lease; a consumer's pull then
+stops at the first gap correctly, because a gap below the high-water mark is a trimmed row and a
+gap above it is simply not published yet.
+
+The lease is what makes several replicas safe. `PARTITIONS` is 16 and one relay claims
+round-robin, one pass a second, so one replica covers a database at this volume; scaling is
+`replicas`, not a code change. `SIGTERM` stops between passes and drains once, so a deploy does
+not leave a batch for the next replica to find.
+
+Two defects in `claim_partition` were found only when X21 deployed a relay, because the function
+had never run against a database: a `--` comment inside a Rust string that continued across lines
+swallowed the rest of the statement, and the partition column was decoded as `i16` where the table
+declares `integer`. Both are fixed, and both are the reason "the library is complete" is not the
+same claim as "the relay works".
+
+## Reading the feed
+
+`GET /internal/events?after=<seq>&limit=<n>&types=a.v1,b.v1` returns published rows past the
+cursor; `POST /internal/events/ack` records how far a consumer has applied. **Both require the
+sixty-second service token** ([ADR-0013](../decisions/0013-service-to-service-authorisation.md)).
+
+The contract first declared `security: []` here, and that was wrong: an event payload is not
+metadata — `core.notification.requested.v1` carries a verification link whose token confirms an
+account, so an unauthenticated feed would have handed that to anything able to reach the port.
+The scheme is now `serviceBearer`, pinned to `aud=service`, which a session token cannot satisfy.
+
 ## What the consumers subscribe to
 
 Declared in code, not in a table — a consumer's interests are a property of its

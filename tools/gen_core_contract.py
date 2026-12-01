@@ -44,6 +44,9 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 SERVICES = {
     "core": ("contracts/core.openapi.yaml", "apps/core/assets/openapi.json"),
     "geodata": ("contracts/geodata.openapi.yaml", "apps/geodata/assets/openapi.json"),
+    # Go's `go:embed` cannot reach outside the module, so this asset lives inside it. The
+    # generated file is what `//go:embed` reads; the YAML stays the source of truth.
+    "activity": ("contracts/activity.openapi.yaml", "apps/activity/internal/api/openapi.json"),
 }
 
 

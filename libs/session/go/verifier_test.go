@@ -239,3 +239,54 @@ func (r *rotatingKeys) Key(ctx context.Context, keyID string) (ed25519.PublicKey
 	}
 	return r.later.Key(ctx, keyID)
 }
+
+// A service token is verified by its own path, and the audience is pinned there: an
+// administrator's session token must not be presentable as a service credential, which is the
+// direction an attacker would try.
+func TestVerifyService(t *testing.T) {
+	public, private := newKey(t)
+	verifier := NewVerifier(StaticKeys{"": public}, testIssuer)
+
+	serviceToken := signedToken(t, private, "", func(claims jwt.MapClaims) {
+		delete(claims, "sub")
+		delete(claims, "sid")
+		delete(claims, "jti")
+		delete(claims, "scp")
+		claims["aud"] = string(AudienceService)
+		claims["svc"] = "geodata"
+	})
+
+	t.Run("a service token names its caller", func(t *testing.T) {
+		service, err := verifier.VerifyService(context.Background(), serviceToken)
+		if err != nil {
+			t.Fatalf("VerifyService: %v", err)
+		}
+		if service != "geodata" {
+			t.Fatalf("service = %q, want geodata", service)
+		}
+	})
+
+	t.Run("a session token is not a service token", func(t *testing.T) {
+		sessionToken := signedToken(t, private, "", nil)
+		if _, err := verifier.VerifyService(context.Background(), sessionToken); !errors.Is(err, ErrInvalidToken) {
+			t.Fatalf("VerifyService(session) = %v, want ErrInvalidToken", err)
+		}
+	})
+
+	t.Run("a service token is not a session", func(t *testing.T) {
+		if _, err := verifier.Verify(context.Background(), serviceToken); !errors.Is(err, ErrInvalidToken) {
+			t.Fatalf("Verify(service) = %v, want ErrInvalidToken", err)
+		}
+	})
+
+	t.Run("a service token without svc is refused", func(t *testing.T) {
+		anonymous := signedToken(t, private, "", func(claims jwt.MapClaims) {
+			delete(claims, "sub")
+			delete(claims, "sid")
+			claims["aud"] = string(AudienceService)
+		})
+		if _, err := verifier.VerifyService(context.Background(), anonymous); !errors.Is(err, ErrInvalidToken) {
+			t.Fatalf("VerifyService(no svc) = %v, want ErrInvalidToken", err)
+		}
+	})
+}

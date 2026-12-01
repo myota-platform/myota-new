@@ -6,7 +6,7 @@ MyOTA activity service.
 | --- | --- |
 | Language | Go 1.24 (Echo, pgx, chunk P5) |
 | Owns | myota_activity |
-| Run modes | api · worker · relay (chunk F1 provides none) |
+| Run modes | `activity` (api) · `activity worker` · `activity relay` |
 | Chunk | **P5** implements it |
 
 **Owned database: myota_activity.** It holds activations, QSOs and log imports, award definitions and issuance, statistics, and the `ops` schema.

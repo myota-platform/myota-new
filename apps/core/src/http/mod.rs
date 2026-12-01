@@ -116,6 +116,7 @@ async fn attach_peer(mut request: Request, next: axum::middleware::Next) -> Resp
 
 mod authority;
 mod categories;
+mod events;
 mod evidence;
 mod identity;
 mod operations;
@@ -149,6 +150,8 @@ pub fn router(state: AppState) -> Router {
         .merge(identity::routes())
         // The participants section: support at volume, and no role-grant route at all.
         .merge(evidence::routes())
+        // The event feed: the read side of the outbox, for a peer service.
+        .merge(events::routes())
         .merge(participants::routes())
         // Programmes: content, an immutable published policy, and the category set.
         .merge(programmes::routes())

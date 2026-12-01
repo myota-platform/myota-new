@@ -5,6 +5,7 @@
 //! ```text
 //! core                                   serve HTTP
 //! core worker                            send queued mail, and nothing else
+//! core relay                             publish outbox events, then idle
 //! core prune                             apply the retention rules once, then exit
 //! core provision-admin --email … --name … --password-stdin
 //! core --version
@@ -52,11 +53,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         Some("worker") => worker().await,
+        Some("relay") => relay().await,
         Some("prune") => prune().await,
         Some("provision-admin") => provision_admin(&arguments[1..]).await,
         Some("serve") | None => serve().await,
         Some(other) => Err(format!(
-            "{other:?} is not a command; use `core`, `core worker`, `core prune`, `core provision-admin` or `core --version`"
+            "{other:?} is not a command; use `core`, `core worker`, `core relay`, `core prune`, `core provision-admin` or `core --version`"
         )
         .into()),
     }
@@ -119,6 +121,66 @@ async fn worker() -> Result<(), Box<dyn Error>> {
     }
     tracing::info!("worker stopped");
     Ok(())
+}
+
+/// Publishes outbox events until told to stop.
+///
+/// ## What "publishing" is, without a broker
+///
+/// ADR-0004 removed the broker: the outbox row *is* the log, and setting `published_at` is what
+/// makes an event visible to a consumer's pull. That sounds like a column, and it fixes a real
+/// ordering problem — a `bigserial` is allocated at INSERT time, so two concurrent
+/// transactions can commit out of seq order, and a consumer that advanced its cursor past the
+/// gap would lose the lower one. The relay publishes in ascending seq order under a partition
+/// lease, so a reader that stops at the first gap is correct (X21).
+///
+/// ## Why one replica per database
+///
+/// `PARTITIONS` is 16 and one relay claims round-robin, which is right at this size. A second
+/// replica would claim a second partition and publish a second stream in parallel — correct, and
+/// unnecessary while the volume is thousands a day. Scaling is `replicas`, not a code change.
+///
+/// ## Shutdown
+///
+/// `SIGTERM` stops **between** batches, then drains once so a deploy does not leave a batch
+/// unpublished for the next replica to pick up. A hard kill is safe: the lease expires and
+/// another relay claims the partition.
+async fn relay() -> Result<(), Box<dyn Error>> {
+    initialise_tracing();
+    let config = Config::from_env()?;
+    let pool = db::connect(&config.database_url).await?;
+    let store = myota_ops::Store::new(pool.clone());
+
+    // Named after the deployment, so a lease in `ops.outbox_partition` names the pod that held
+    // it — which is what an operator looks for when a partition looks stuck.
+    tracing::info!("relay started");
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            () = shutdown_signal() => {
+                tracing::info!("relay stopping; draining once");
+                match store.relay_drain(500).await {
+                    Ok(published) => tracing::info!(published, "relay drained"),
+                    Err(error) => tracing::error!(%error, "the final drain failed"),
+                }
+                return Ok(());
+            }
+            _ = interval.tick() => {
+                match store.relay_once(500).await {
+                    Ok(0) => {}
+                    Ok(published) => tracing::debug!(published, "relay published"),
+                    Err(error) => {
+                        // Logged and retried rather than fatal: the outbox is durable, and a
+                        // relay that exits on a transient database error leaves the partition
+                        // leased until the lease expires.
+                        tracing::error!(%error, "a relay pass failed");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Applies the retention rules once and exits.

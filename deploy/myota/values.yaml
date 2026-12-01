@@ -203,6 +203,15 @@ services:
       resources:
         requests: {cpu: 25m, memory: 96Mi}
         limits: {memory: 256Mi}
+    # The outbox relay: sets `published_at` in seq order under a partition lease, which is what
+    # makes `GET /internal/events` readable by a consumer (X21, ADR-0004). One replica: 16
+    # partitions, one claim per second, and the volume is thousands a day.
+    relay:
+      enabled: true
+      replicas: 1
+      resources:
+        requests: {cpu: 10m, memory: 48Mi}
+        limits: {memory: 128Mi}
     database:
       # The pooler, never the database: AGENTS.md rule 17 makes it the only path.
       host: ""
@@ -284,6 +293,12 @@ services:
       resources:
         requests: {cpu: 250m, memory: 512Mi}
         limits: {memory: 1536Mi}
+    relay:
+      enabled: true
+      replicas: 1
+      resources:
+        requests: {cpu: 10m, memory: 48Mi}
+        limits: {memory: 128Mi}
   activity:
     enabled: false
     replicas: 2
@@ -328,6 +343,12 @@ services:
       resources:
         requests: {cpu: 25m, memory: 64Mi}
         limits: {memory: 192Mi}
+    relay:
+      enabled: true
+      replicas: 1
+      resources:
+        requests: {cpu: 10m, memory: 48Mi}
+        limits: {memory: 128Mi}
     resources:
       requests: {cpu: 50m, memory: 64Mi}
       limits: {memory: 192Mi}

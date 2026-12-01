@@ -139,7 +139,19 @@ RabbitMQ, no Kafka. The durable log is the outbox; consumers pull from it.
 - **Publish after commit only.** The event is written to the owning database's
   `ops.outbox_event` in the same transaction as the domain change. A relay
   publishes it afterwards. Nothing is acked before the domain transaction commits.
-- **Consumers pull.** A service exposes `GET /internal/events?after=<seq>`; a
+- **The event feed is authenticated, and the contract's `security: []` was wrong.** An event
+  payload is not metadata: `core.notification.requested.v1` carries the verification link whose
+  token confirms an account, so `GET /internal/events` and `POST /internal/events/ack` require the
+  sixty-second service token (`serviceBearer`, `aud=service`) in every service. A session token
+  cannot satisfy it — `VerifyService`/`verify_service` pin the audience, and there is a test in
+  both languages that a participant or administrator token is refused here.
+- **Every service with an outbox runs a `relay` mode**, as its own one-replica Deployment
+  (`core-relay`, `geodata-relay`, `activity-relay`). Publishing is setting `published_at` in seq
+  order under a partition lease; `SIGTERM` stops between passes and drains once. Two bugs in
+  `claim_partition` existed for a year because the function had never run — a `--` comment inside
+  a continued Rust string truncated the statement, and the partition column was decoded as `i16`.
+  "The library is complete" is not "the relay works".
+- **Consumers pull.**
   consuming service pulls with a durable cursor in its own
   `ops.consumer_checkpoint` and converts events into `ops.job` rows. The producer
   never pushes.

@@ -66,6 +66,37 @@ impl Enqueued {
     pub fn id(&self) -> Uuid {
         self.event.id
     }
+
+    /// This event as the contract's `EventEnvelope`: the CloudEvents attributes flattened
+    /// beside `data`, which is the body a consumer acts on.
+    ///
+    /// One function rather than one `serde_json::json!` per service, because the feed's shape
+    /// is the contract and two services spelling it are two chances to differ. `data` comes out
+    /// of the stored envelope rather than beside it: a row holds the whole CloudEvent, and a
+    /// consumer wants the fact, not the envelope it arrived in.
+    #[must_use]
+    pub fn to_envelope(&self) -> Value {
+        let data = self
+            .event
+            .payload
+            .get("data")
+            .cloned()
+            .unwrap_or(Value::Null);
+        serde_json::json!({
+            "seq": self.seq,
+            "id": self.event.id,
+            "type": self.event.event_type,
+            "subject": self.event.subject,
+            "partition": self.partition,
+            "time": self
+                .event
+                .payload
+                .get("time")
+                .cloned()
+                .unwrap_or(Value::Null),
+            "data": data,
+        })
+    }
 }
 
 /// Writes an event inside the caller's transaction.

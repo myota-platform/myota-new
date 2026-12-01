@@ -1,0 +1,181 @@
+{{- /*
+The three outbox relays: one Deployment per database, one replica each.
+
+## What a relay does without a broker
+
+ADR-0004 removed the broker. `ops.outbox_event` *is* the log, and "publishing" is setting
+`published_at` — which sounds like a column and fixes a real ordering problem: a `bigserial` is
+allocated at INSERT time, so two concurrent transactions can commit out of seq order, and a
+consumer that advanced its cursor past the gap would lose the row that committed late. The relay
+publishes in ascending seq order under a partition lease, so a reader that stops at the first gap
+is correct.
+
+## One replica, `Recreate`
+
+`PARTITIONS` is 16 and one relay claims round-robin, one pass a second. A second replica would
+claim a second partition and publish a second stream in parallel — correct, and unnecessary at
+thousands of events a day. Scaling is `replicas`, not a code change. `Recreate` because two
+relays briefly overlapping is harmless (disjoint claims by lease) and a rolling update would
+double the pods a deploy needs for no benefit.
+
+## No probes
+
+A relay serves nothing on HTTP. A database that is away makes it log and retry; a liveness probe
+that is really a dependency check turns a blip into a crash loop, and a restart fixes nothing a
+retry does not.
+*/ -}}
+{{- $core := .Values.services.core }}
+{{- if and $core.enabled ($core.relay).enabled }}
+{{- if not .Values.images.core }}
+{{- fail "images.core is required when services.core.relay is enabled" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-relay
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: core-relay
+    myota.service: core
+spec:
+  replicas: {{ ($core.relay).replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: core-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: core-relay
+        myota.role: relay
+        {{- include "myota.labels" . | nindent 8 }}
+        myota.service: core
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: core-relay
+          image: {{ .Values.images.core }}
+          args: ["relay"]
+          imagePullPolicy: IfNotPresent
+          env:
+            {{- include "myota.core.env" (dict "core" $core) | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml ($core.relay).resources | nindent 12 }}
+{{- end }}
+{{- $geo := .Values.services.geodata }}
+{{- if and $geo.enabled ($geo.relay).enabled }}
+{{- if not .Values.images.geodata }}
+{{- fail "images.geodata is required when services.geodata.relay is enabled" }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: geodata-relay
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: geodata-relay
+    myota.service: geodata
+spec:
+  replicas: {{ ($geo.relay).replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: geodata-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: geodata-relay
+        myota.role: relay
+        {{- include "myota.labels" . | nindent 8 }}
+        myota.service: geodata
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: geodata-relay
+          image: {{ .Values.images.geodata }}
+          args: ["relay"]
+          imagePullPolicy: IfNotPresent
+          env:
+            {{- include "myota.geodata.env" (dict "geo" $geo) | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml ($geo.relay).resources | nindent 12 }}
+{{- end }}
+{{- $activity := .Values.services.activity }}
+{{- if and $activity.enabled ($activity.relay).enabled }}
+{{- if not .Values.images.activity }}
+{{- fail "images.activity is required when services.activity.relay is enabled" }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: activity-relay
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: activity-relay
+    myota.service: activity
+spec:
+  replicas: {{ ($activity.relay).replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: activity-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: activity-relay
+        myota.role: relay
+        {{- include "myota.labels" . | nindent 8 }}
+        myota.service: activity
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: activity-relay
+          image: {{ .Values.images.activity }}
+          args: ["relay"]
+          imagePullPolicy: IfNotPresent
+          env:
+            {{- include "myota.activity.env" (dict "activity" $activity) | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml ($activity.relay).resources | nindent 12 }}
+{{- end }}

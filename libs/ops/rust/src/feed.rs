@@ -7,6 +7,18 @@ use sqlx::Row;
 
 use crate::{store::Store, Enqueued, Event, Result};
 
+impl Feed {
+    /// The contract's `EventFeed` body.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "events": self.events.iter().map(|event| event.to_envelope()).collect::<Vec<_>>(),
+            "nextSeq": self.next_seq,
+            "more": self.more,
+        })
+    }
+}
+
 /// One batch of the event log, as `GET /internal/events` returns it.
 #[derive(Debug, Clone)]
 pub struct Feed {
