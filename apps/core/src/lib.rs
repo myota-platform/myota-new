@@ -30,6 +30,7 @@ pub mod outbox;
 pub mod password;
 pub mod problem;
 pub mod programme_rules;
+pub mod prune;
 pub mod ratelimit;
 pub mod secretbox;
 pub mod session;

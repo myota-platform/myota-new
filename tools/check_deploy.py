@@ -336,6 +336,19 @@ def check(objects: list[dict]) -> list[str]:
                     f"this project publishes is pinned"
                 )
 
+        # A CronJob is a workload too, and the image rule is about what runs — not about
+        # which kind of object runs it. The prune job was added after the Deployment loop and
+        # would otherwise have been the one unpinned image in the chart.
+        for cronjob in by_kind(deployed, "CronJob"):
+            image = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][
+                0
+            ].get("image", "")
+            if "/myota-new-" in image and "@sha256:" not in image:
+                problems.append(
+                    f"{name_of(cronjob)}: image {image!r} is not a digest; every image "
+                    f"this project publishes is pinned"
+                )
+
         required = (
             "PathPrefix(`/v1`)",
             "Path(`/openapi.json`)",
@@ -384,7 +397,7 @@ def main() -> int:
 
     counts = ", ".join(
         f"{len(by_kind(objects, kind))} {kind}"
-        for kind in ("StatefulSet", "Deployment", "Service", "ConfigMap", "Job")
+        for kind in ("StatefulSet", "Deployment", "Service", "ConfigMap", "Job", "CronJob")
     )
     print(f"OK: chart renders {counts}; pooler-only access, connection budget and migrations intact")
     return 0

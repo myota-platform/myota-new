@@ -186,6 +186,16 @@ services:
         # An environment with no relay. Refused in production; the directory is an
         # emptyDir, so the messages go with the pod.
         directory: /var/lib/myota/maildrop
+    # Retention (`core prune`): the tables that only ever grow. A CronJob runs the binary in
+    # its `prune` mode once a night; `docs/architecture/retention.md` carries the rules, and
+    # `apps/core/src/prune.rs` the SQL.
+    prune:
+      enabled: true
+      # Nightly, off the hour: an operator reading logs at 09:00 is not competing with it.
+      schedule: "17 3 * * *"
+      resources:
+        requests: {cpu: 25m, memory: 64Mi}
+        limits: {memory: 128Mi}
     # The notification worker: it sends what the API queued.
     worker:
       enabled: true

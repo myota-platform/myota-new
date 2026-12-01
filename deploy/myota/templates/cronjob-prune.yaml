@@ -1,0 +1,72 @@
+{{- /*
+The retention CronJob: `core prune`, once a night.
+
+A CronJob rather than a timer inside the worker, because the worker may have zero replicas
+and a schedule belongs in a manifest an operator can read and change. The process runs,
+deletes in batches, prints one line and exits — so a prune that has stopped working is a
+failed Job in `kubectl get jobs`, not a silence.
+
+`concurrencyPolicy: Forbid`: two prunes racing would delete the same rows and one would
+report zero, which looks like a table that had nothing to prune. `startingDeadlineSeconds` is
+set so a missed run is skipped rather than replayed in a burst after a long outage —
+deleting a backlog of nights one after another is not more correct than deleting it once,
+and it would hold locks on the tables the API writes to.
+
+The history is kept short deliberately: a Job object per night is clutter, and the one that
+matters is the most recent failure.
+*/ -}}
+{{- if and .Values.services.core.enabled (.Values.services.core.prune).enabled }}
+{{- $core := .Values.services.core }}
+{{- $prune := $core.prune }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: core-prune
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: core-prune
+    myota.service: core
+spec:
+  schedule: {{ $prune.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # A prune that has not finished in half an hour is stuck on a lock, not working.
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: core-prune
+            myota.role: maintenance
+            {{- include "myota.labels" . | nindent 12 }}
+            myota.service: core
+        spec:
+          # A one-shot batch job. If it runs twice the deletes are idempotent, so a retry is
+          # not a correctness problem — but there is no reason to keep it after the exit.
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: prune
+              image: {{ required "images.core is required when services.core.enabled" .Values.images.core }}
+              args: ["prune"]
+              imagePullPolicy: IfNotPresent
+              env:
+                {{- include "myota.core.env" (dict "core" $core) | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml ($prune.resources | default (dict "requests" (dict "cpu" "25m" "memory" "64Mi") "limits" (dict "memory" "128Mi"))) | nindent 16 }}
+{{- end }}

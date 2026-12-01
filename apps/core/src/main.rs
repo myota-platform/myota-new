@@ -5,6 +5,7 @@
 //! ```text
 //! core                                   serve HTTP
 //! core worker                            send queued mail, and nothing else
+//! core prune                             apply the retention rules once, then exit
 //! core provision-admin --email … --name … --password-stdin
 //! core --version
 //! ```
@@ -51,10 +52,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         Some("worker") => worker().await,
+        Some("prune") => prune().await,
         Some("provision-admin") => provision_admin(&arguments[1..]).await,
         Some("serve") | None => serve().await,
         Some(other) => Err(format!(
-            "{other:?} is not a command; use `core`, `core worker`, `core provision-admin` or `core --version`"
+            "{other:?} is not a command; use `core`, `core worker`, `core prune`, `core provision-admin` or `core --version`"
         )
         .into()),
     }
@@ -116,6 +118,29 @@ async fn worker() -> Result<(), Box<dyn Error>> {
         () = shutdown_signal() => {},
     }
     tracing::info!("worker stopped");
+    Ok(())
+}
+
+/// Applies the retention rules once and exits.
+///
+/// A mode of its own, run by a `CronJob`, rather than a timer inside the worker: the worker
+/// may have zero replicas, and a schedule belongs in a manifest an operator can read. It
+/// exits non-zero when a delete fails, so a CronJob that has stopped pruning is a failed Job
+/// rather than a silent one.
+async fn prune() -> Result<(), Box<dyn Error>> {
+    initialise_tracing();
+    let config = Config::from_env()?;
+    let pool = db::connect(&config.database_url).await?;
+
+    let retention = myota_core::prune::Retention::default();
+    let report = myota_core::prune::run(&pool, retention)
+        .await
+        .map_err(|error| -> Box<dyn Error> { error.into() })?;
+
+    // One line, always: a prune that deleted nothing and a prune that never ran look the
+    // same in a log that only records what it changed.
+    tracing::info!(%report, "prune complete");
+    println!("prune: {report}");
     Ok(())
 }
 

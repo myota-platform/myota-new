@@ -1153,6 +1153,17 @@ Each service owns exactly one database and no table appears in two of them (ADR-
 - **Append-only tables carry `created_at` and no `updated_at`**, and must say so in the DDL
   with an `-- append-only: <why>` comment. A table with `updated_at` omits the trigger
   silently otherwise.
+- **A table that only ever grows has a retention rule, and a job that applies it.**
+  `core prune` runs nightly as a `CronJob` in the chart and deletes in batches of a thousand;
+  the rules are in [retention.md](docs/architecture/retention.md) and the SQL in
+  `apps/core/src/prune.rs`. Two of them are load-bearing: **the newest twenty notifications of
+  an account survive whatever their age** ("older than ninety days" alone erases the only
+  message a quiet account ever got), and **the outbox is trimmed only by `myota_ops::Store::trim`**,
+  which never cuts below a live consumer's acknowledged floor — writing that predicate a second
+  time is how the two copies disagree in the direction that discards undelivered events.
+  `queued` and `sending` notifications are never deleted: they are work in progress, not history.
+  A new table that grows per request, per message or per event needs a line in that document and
+  a predicate in the prune, in the same change.
 
 Full detail: [deploy/myota/README.md](deploy/myota/README.md),
 [data-model.md](docs/architecture/data-model.md).
