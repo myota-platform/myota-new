@@ -451,6 +451,16 @@ specific binary; otherwise an already-downloaded build is discovered.
   Production is not deployed yet; when it is, its workloads and this workspace's
   GitRepos share one namespace. Never `kubectl delete namespace myota` — that is
   production and the deploy intent in one command.
+- **Every Fleet bundle sets `helm.atomic: true`, and a failed upgrade still needs the runbook.**
+  `atomic` rolls back when *Helm's* wait times out; Fleet's own wait can still leave a release
+  `pending-upgrade`, and Helm then refuses every later operation — measured in X19 on Fleet
+  v0.16.2, with `atomic` set. The recovery order is in
+  [deploy/fleet/README.md](deploy/fleet/README.md#when-a-deploy-fails): `helm history` →
+  `helm rollback <last deployed>` → delete the `pending-*` release Secret → delete the Deployment →
+  bump `forceSyncGeneration`. Never `helm uninstall`: it is the one operation that would take the
+  databases with it, which `keepResources` and the Namespace's `keep` policy exist to prevent.
+  `tools/check_fleet_bundles.py` fails when a bundle drops `atomic`; X30 carries the watchdog that
+  would make the recovery automatic.
 - **The records bucket is backed up before production may issue a certificate**
   ([ADR-0020](docs/decisions/0020-backups-are-deferred-until-production.md)).
   `myota-prod-records` holds objects that cannot be regenerated — a certificate the

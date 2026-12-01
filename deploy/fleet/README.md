@@ -124,9 +124,23 @@ corrected one cannot land. This happened once while deploying `geodata`, and cle
 manual `helm rollback`, a delete of the pending release Secret and a delete of the
 BundleDeployment.
 
-With `atomic`, Helm rolls the release back inside the same operation. The previous revision is
-restored — it was running a minute earlier, so it is known-good — the release is `deployed`
-rather than pending, and the next sync is an ordinary upgrade.
+`atomic` is set on every bundle because it is the right default and it does help — when
+**Helm's own** `--wait` times out, Helm rolls the release back inside the same operation.
+
+**It is not sufficient, and X19 measured that.** On Fleet v0.16.2 with a workload that can never
+become ready, a failed upgrade still left the release `pending-upgrade` with `atomic: true`:
+
+```
+$ helm -n myota-x19-probe history myota-x19
+4        deployed          Rollback to 2
+5        pending-upgrade   Preparing upgrade      ← the failing revision
+```
+
+Fleet waits for the applied resources itself and then uninstalls on failure, and an uninstall
+against a *pending* release is exactly what Helm refuses. So a bundle that cannot become ready
+still wedges the environment; `atomic` narrows the window, it does not close it. The rollback in
+the recovery below is what clears it, and the next sync then deploys the corrected revision with
+no further step — measured: one `helm rollback`, then `forceSyncGeneration`, then `1/1`.
 
 ### The recovery, in order, if a release is ever stuck
 
