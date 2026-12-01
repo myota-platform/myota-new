@@ -26,6 +26,7 @@ use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::mfa_method::ChallengeMethod;
 use crate::auth::{Auth, AuthError, ClientContext, LoginOutcome, Principal, SessionView};
 use crate::config::Config;
 use crate::problem::{Problem, ProblemType};
@@ -315,16 +316,15 @@ async fn enrol(
 ) -> Result<Response, Problem> {
     let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
 
-    // The contract allows `webauthn` in the enum and this chunk does not implement
-    // it. Refusing with a named reason beats enrolling something that cannot be
-    // used to sign in.
+    // `totp` is the only method the contract offers here (ADR-0023). Refusing anything
+    // else by name beats enrolling a factor that cannot be used to sign in.
     let Json(body) = body.map_err(body_problem)?;
-    if body.method != "totp" {
+    if ChallengeMethod::parse(&body.method) != Some(ChallengeMethod::Totp) {
         return Err(Problem::new(
             ProblemType::ValidationFailed,
             format!(
-                "The {0} method is not available yet; enrol a TOTP factor.",
-                body.method
+                "{} is not an enrolment method this service supports; enrol a TOTP factor.",
+                body.method.trim()
             ),
         ));
     }
@@ -611,7 +611,6 @@ fn problem_for(error: AuthError) -> Problem {
         ),
         AuthError::Conflict(detail) => Problem::new(ProblemType::Conflict, detail),
         AuthError::Validation(detail) => Problem::new(ProblemType::ValidationFailed, detail),
-        AuthError::UnsupportedMethod(detail) => Problem::new(ProblemType::ValidationFailed, detail),
         AuthError::Database(error) => {
             tracing::error!(%error, "a database operation failed");
             Problem::new(

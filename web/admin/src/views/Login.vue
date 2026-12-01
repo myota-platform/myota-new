@@ -39,8 +39,11 @@ const codeHint = computed(() =>
     : 'The six-digit code from your authenticator app.',
 )
 
+// The label for a method the challenge offers. The login endpoint only ever answers
+// with `mfa_required`, so this returns before a session exists — there is no branch in
+// which a password alone signs someone in.
 const methodLabel = (value) =>
-  ({ totp: 'Authenticator app', recovery_code: 'Recovery code', webauthn: 'Passkey' })[value] ?? value
+  ({ totp: 'Authenticator app', recovery_code: 'Recovery code' })[value] ?? value
 
 function describe(cause) {
   if (cause instanceof NetworkError) {
@@ -77,7 +80,9 @@ async function submitPassword() {
       codeInput.value?.focus()
       return
     }
-    // A passkey satisfied the challenge during sign-in.
+    // Unreachable: the contract and the service both answer a correct password with a
+    // challenge. Kept as a redirect rather than an error so a future session-returning
+    // login cannot strand the caller on a form that is done.
     await router.push(next.value)
   } catch (cause) {
     error.value = describe(cause)

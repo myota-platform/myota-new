@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS account_mfa (
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, method),
+    -- `webauthn` is storable and not creatable: the table can represent a passkey row and
+    -- no code path writes one, because the factor is not implemented (ADR-0023). Narrowing
+    -- this constraint would only narrow *new* databases — an existing one keeps the
+    -- constraint it was created with — so the API is the gate and this comment is the
+    -- record.
     CONSTRAINT account_mfa_method_known CHECK (method IN ('totp', 'webauthn')),
     CONSTRAINT account_mfa_confirmed_has_secret CHECK (confirmed_at IS NULL OR secret_ref IS NOT NULL)
 );

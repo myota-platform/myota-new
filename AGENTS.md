@@ -453,6 +453,15 @@ specific binary; otherwise an already-downloaded build is discovered.
   `Config::session_lifetimes(audience)` — never by changing a shared default, which would give
   both logins the same window. The long administrator window is only defensible because
   destructive operations still require `fresh_until`.
+- **TOTP is the only second factor, and the contract says so**
+  ([ADR-0023](docs/decisions/0023-totp-is-the-only-second-factor.md)). A challenge offers
+  `totp` and `recovery_code`; enrolment offers `totp`. The accepted list exists once, in
+  `apps/core/src/auth/mfa_method.rs`, and a unit test asserts the served OpenAPI enums equal it
+  in both directions — so a method cannot be promised by the contract and refused at run time,
+  which is the defect X11 closed. Do not re-add `webauthn` to an enum as a placeholder: putting
+  passkeys back needs all four preconditions in ADR-0023 (an MSRV above 1.85, an accepted
+  OpenSSL dependency, an `account_passkey` table keyed by credential id, and an assertion shape
+  the contract can carry), not a one-line edit.
 - **The circuit breaker is per replica, in the gateway, and counts only transport failures.**
   Five timeouts or connection errors inside ten seconds open it for thirty; an open circuit
   answers `503` `problem+json` without attempting a connection, and one probe after the

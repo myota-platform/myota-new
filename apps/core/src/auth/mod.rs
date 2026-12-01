@@ -32,6 +32,10 @@ use uuid::Uuid;
 use crate::audit::{self, event};
 use crate::config::{Config, CHALLENGE_ATTEMPT_LIMIT};
 
+pub mod mfa_method;
+
+use mfa_method::ChallengeMethod;
+
 /// How long a re-authentication stays valid.
 ///
 /// Five minutes, from `docs/architecture/auth-model.md` and the contract's `grantRole`
@@ -177,8 +181,6 @@ pub enum AuthError {
     Conflict(String),
     /// The request cannot be served as sent.
     Validation(String),
-    /// A method the contract names but this chunk does not implement.
-    UnsupportedMethod(String),
     /// The database failed.
     Database(sqlx::Error),
 }
@@ -210,7 +212,7 @@ impl std::fmt::Display for AuthError {
             Self::Unauthorized => write!(formatter, "not authenticated"),
             Self::WrongAudience => write!(formatter, "wrong audience"),
             Self::ReauthRequired => write!(formatter, "re-authentication is required"),
-            Self::Conflict(detail) | Self::Validation(detail) | Self::UnsupportedMethod(detail) => {
+            Self::Conflict(detail) | Self::Validation(detail) => {
                 write!(formatter, "{detail}")
             }
             Self::Database(error) => write!(formatter, "database: {error}"),
@@ -324,8 +326,9 @@ impl Auth<'_> {
         };
 
         let Some(stored_hash) = account.password_hash.clone() else {
-            // An account with no password (provisioned for a passkey, or not yet
-            // activated). The work is still done, and the answer is the same.
+            // An account with no password: provisioned for the first administrator
+            // bootstrap, or not yet activated. The work is still done, and the answer is
+            // the same.
             verify_password_off_thread(password.to_string(), dummy_hash()).await;
             self.count_failure(&account_key, ip_key.as_deref()).await;
             audit::record(
@@ -417,11 +420,22 @@ impl Auth<'_> {
         };
 
         let challenge = self.issue_challenge(account.id).await?;
-        let mut methods: Vec<String> = mfa_methods;
+        // The offered list is the accepted list, filtered by what the account actually
+        // has. `confirmed_factors` reads rows; a row this service cannot verify must not
+        // become a button that answers 400.
+        let mut methods: Vec<String> = mfa_methods
+            .iter()
+            .filter_map(|stored| ChallengeMethod::parse(stored))
+            .map(|method| method.as_str().to_string())
+            .collect();
         // A recovery code is a way to answer every factor, so it is always offered
         // when the account has any.
-        methods.push("recovery_code".to_string());
-        methods.dedup();
+        if !methods
+            .iter()
+            .any(|method| method == ChallengeMethod::RecoveryCode.as_str())
+        {
+            methods.push(ChallengeMethod::RecoveryCode.as_str().to_string());
+        }
 
         audit::record(
             self.pool,
@@ -457,22 +471,15 @@ impl Auth<'_> {
             return Err(AuthError::ChallengeExpired);
         };
 
-        let method = method.trim().to_ascii_lowercase();
-        let verified = match method.as_str() {
-            "totp" => self.verify_totp(account_id, code, false).await?,
-            "recovery_code" | "recovery-code" | "recoverycode" => {
-                self.verify_recovery_code(account_id, code).await?
-            }
-            "webauthn" => {
-                return Err(AuthError::UnsupportedMethod(
-                    "WebAuthn assertions are not accepted yet; use TOTP or a recovery code.".into(),
-                ));
-            }
-            other => {
-                return Err(AuthError::Validation(format!(
-                    "{other:?} is not a second-factor method this service accepts."
-                )));
-            }
+        let requested = method.trim();
+        let Some(method) = ChallengeMethod::parse(requested) else {
+            return Err(AuthError::Validation(format!(
+                "{requested:?} is not a second-factor method this service accepts."
+            )));
+        };
+        let verified = match method {
+            ChallengeMethod::Totp => self.verify_totp(account_id, code, false).await?,
+            ChallengeMethod::RecoveryCode => self.verify_recovery_code(account_id, code).await?,
         };
 
         if !verified {
@@ -481,7 +488,7 @@ impl Auth<'_> {
                 self.pool,
                 Some(account_id),
                 if burned { event::CHALLENGE_BURNED } else { event::CHALLENGE_FAILED },
-                serde_json::json!({ "challengeId": challenge_id, "method": method, "attempts": attempts + 1 }),
+                serde_json::json!({ "challengeId": challenge_id, "method": method.as_str(), "attempts": attempts + 1 }),
             )
             .await;
             return if burned {
@@ -506,7 +513,7 @@ impl Auth<'_> {
             serde_json::json!({
                 "sessionId": view.session_id,
                 "ip": client.ip.map(|ip| ip.to_string()),
-                "method": method,
+                "method": method.as_str(),
             }),
         )
         .await;

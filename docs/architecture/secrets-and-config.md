@@ -138,7 +138,6 @@ otherwise, which looked like an outage rather than a configuration choice.
 | `core-session-key` (Ed25519 private) | secret | signing key |
 | `s3-credentials` | secret | access key and secret |
 | SMTP user and password | secret | credential |
-| WebAuthn RP secret | secret | credential |
 
 The pattern: **the endpoint is configuration, the credential is a secret.** A value
 goes in the secret store only when it grants access to something.
@@ -210,12 +209,14 @@ Small and explicit. Every entry has an owner and a rotation path.
 | `core-session-key` | `ed25519-private`, `kid` | core (mounted only by core) | 180 days, two keys valid during rollover |
 | `s3-credentials` | `access-key`, `secret-key` | core, geodata, activity | 180 days, or on suspicion |
 | `myota-core-smtp` | `username`, `password` | core | On relay or provider change |
-| `webauthn-rp` | `rp-secret` | core | On domain change |
 
-Seven secrets per environment. There is no broker credential: ADR-0004 removed
+Six secrets per environment. There is no broker credential: ADR-0004 removed
 the message broker, and with it the `nats-credentials` entry this table used to
 carry — a secret inventory that lists a component the design does not have is an
-inventory an operator provisions by mistake.
+inventory an operator provisions by mistake. The `webauthn-rp` entry went the same
+way with the passkey factor ([ADR-0023](../decisions/0023-totp-is-the-only-second-factor.md)):
+TOTP needs no relying-party secret, and provisioning one would have implied a
+ceremony nobody implemented.
 
 The S3 entry holds **only the credential**. The endpoint, the signing endpoint and
 the bucket names used to be listed here under `s3-credentials`, which contradicted
@@ -250,7 +251,7 @@ mounts its own database secret plus only the shared secrets it actually uses:
 
 | Service | Mounts |
 | --- | --- |
-| `core` | `core-db`, `core-session-key`, `smtp-credentials`, `webauthn-rp`, `s3-credentials` |
+| `core` | `core-db`, `core-session-key`, `smtp-credentials`, `s3-credentials` |
 | `geodata` | `geodata-db`, `s3-credentials` |
 | `activity` | `activity-db`, `s3-credentials` |
 | `gateway` | nothing — it verifies signatures with a public key compiled in |

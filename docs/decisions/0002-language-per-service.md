@@ -48,6 +48,11 @@ verifies every query against a migrated database at compile time, so a migration
 that drops a column breaks the build instead of production. `argon2` and
 `webauthn-rs` are first-class rather than wrappers.
 
+*Amended 2026-12-01: passkeys are not implemented. `webauthn-rs` requires Rust 1.89
+and pulls OpenSSL, and the contract no longer names the factor — see
+[ADR-0023](0023-totp-is-the-only-second-factor.md). The argument for Rust in `core`
+does not rest on it.*
+
 **`geodata`** is the only genuinely CPU-bound component. `geozero` streams
 shapefiles without loading them whole; `proj4rs` reprojects without a C
 dependency; there is no GC to pacify while holding a large feature set. This is

@@ -823,43 +823,20 @@
         },
         "responses": {
           "200": {
-            "description": "`status: mfa_required` with a challenge, or `status: authenticated` with a session when the account has confirmed a factor and the challenge is satisfied.",
+            "description": "Always `status: mfa_required` with a challenge. A correct password never yields a session: the session comes from `/v1/admin/auth/mfa/challenge`. One path to a session, so there is no branch in which a password alone produces a token.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdminLoginResult"
+                  "$ref": "#/components/schemas/MfaChallenge"
                 },
-                "examples": {
-                  "challenge": {
-                    "summary": "Second factor required",
-                    "value": {
-                      "status": "mfa_required",
-                      "challengeId": "c41e8a72-5b0d-4f39-9e6a-2d7c1b8f4a05",
-                      "methods": [
-                        "totp",
-                        "webauthn",
-                        "recovery_code"
-                      ],
-                      "expiresAt": "2026-11-27T10:09:11Z"
-                    }
-                  },
-                  "authenticated": {
-                    "summary": "A passkey satisfied the challenge during sign-in",
-                    "value": {
-                      "status": "authenticated",
-                      "accountId": "0f7d2b19-4c6e-4a83-b5d2-9e1c7a3f6b48",
-                      "audience": "admin",
-                      "sessionId": "5a3e9c17-2d4b-4f68-8a0e-7c1b5d9f2e34",
-                      "accessToken": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9…",
-                      "accessTokenExpiresAt": "2026-11-27T10:14:11Z",
-                      "refreshExpiresAt": "2026-11-27T18:04:11Z",
-                      "scopes": [
-                        "geodata.review",
-                        "identity.participants.manage"
-                      ],
-                      "mfaConfirmedAt": "2026-11-02T08:31:00Z"
-                    }
-                  }
+                "example": {
+                  "status": "mfa_required",
+                  "challengeId": "c41e8a72-5b0d-4f39-9e6a-2d7c1b8f4a05",
+                  "methods": [
+                    "totp",
+                    "recovery_code"
+                  ],
+                  "expiresAt": "2026-11-27T10:09:11Z"
                 }
               }
             }
@@ -12260,11 +12237,11 @@
           },
           "methods": {
             "type": "array",
+            "description": "The methods this account can answer with, and the only methods the challenge endpoint accepts. `recovery_code` is offered whenever the account has any confirmed factor, because one code answers all of them.",
             "items": {
               "type": "string",
               "enum": [
                 "totp",
-                "webauthn",
                 "recovery_code"
               ]
             }
@@ -12273,43 +12250,6 @@
             "type": "string",
             "format": "date-time",
             "description": "Five minutes. The challenge is bound to the password verification that created it."
-          }
-        }
-      },
-      "AdminLoginResult": {
-        "description": "Either a challenge or a session. Discriminated on `status` so a client cannot mistake one for the other, and so \"needs a second factor\" is not modelled as an error.",
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/MfaChallenge"
-          },
-          {
-            "title": "AuthenticatedSession",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AdminSession"
-              },
-              {
-                "type": "object",
-                "required": [
-                  "status"
-                ],
-                "properties": {
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "authenticated"
-                    ]
-                  }
-                }
-              }
-            ]
-          }
-        ],
-        "discriminator": {
-          "propertyName": "status",
-          "mapping": {
-            "mfa_required": "#/components/schemas/MfaChallenge",
-            "authenticated": "#/components/schemas/AdminSession"
           }
         }
       },
@@ -12329,7 +12269,6 @@
             "type": "string",
             "enum": [
               "totp",
-              "webauthn",
               "recovery_code"
             ]
           },
@@ -12337,12 +12276,13 @@
             "type": "string",
             "minLength": 6,
             "maxLength": 64,
-            "description": "A 6-digit TOTP code, a WebAuthn assertion, or a recovery code. One field because it is one decision."
+            "description": "A 6-digit TOTP code or one of the ten recovery codes. One field because it is one decision."
           }
         }
       },
       "MfaEnrolRequest": {
         "type": "object",
+        "description": "The method to enrol. `totp` is the only one: a passkey needs a browser ceremony this service does not run yet, and ADR-0023 records why the contract does not name it until it does.",
         "required": [
           "method"
         ],
@@ -12350,8 +12290,7 @@
           "method": {
             "type": "string",
             "enum": [
-              "totp",
-              "webauthn"
+              "totp"
             ]
           }
         }
@@ -12367,13 +12306,12 @@
           "method": {
             "type": "string",
             "enum": [
-              "totp",
-              "webauthn"
+              "totp"
             ]
           },
           "secret": {
             "type": "string",
-            "description": "Base32 TOTP secret. Absent for WebAuthn."
+            "description": "The Base32 TOTP secret. Shown once; the server keeps only a sealed copy."
           },
           "otpauthUri": {
             "type": "string",

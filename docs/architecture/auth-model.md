@@ -164,8 +164,16 @@ An account with an admin role must have a confirmed `account_mfa` row before
 `/v1/admin/auth/mfa/enrol`, which requires an existing admin session — so a new
 admin is provisioned by another admin, then enrols on first login.
 
-Supported: TOTP (`totp-rs`) and WebAuthn passkeys (`webauthn-rs`). Recovery
-codes live in `account_recovery_code` as single-use hashes.
+Supported: TOTP (`totp`) and recovery codes. There is no passkey factor: the
+contract does not name one and the service cannot enrol one, because four
+preconditions are unmet — an MSRV above 1.85, an accepted OpenSSL dependency in
+`core`, an `account_passkey` table keyed by credential id, and an assertion shape
+the contract can carry ([ADR-0023](../decisions/0023-totp-is-the-only-second-factor.md)).
+Recovery codes live in `account_recovery_code` as single-use hashes.
+
+The accepted method list lives once, in `apps/core/src/auth/mfa_method.rs`, and a
+unit test asserts the served contract's enums equal it — so a challenge cannot
+offer a method the endpoint refuses.
 
 There is no "skip MFA" flag and no environment variable that disables it — not
 even for local development, where a test admin is provisioned with a fixed TOTP

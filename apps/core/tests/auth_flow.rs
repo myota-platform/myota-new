@@ -292,6 +292,99 @@ async fn a_wrong_second_factor_is_rejected_and_burns_the_challenge() {
     assert_eq!(body["type"], "about:blank#not-found");
 }
 
+/// X11: `webauthn` was in the contract and refused at run time, so a client written
+/// against the contract offered a button that could not work. It is now in neither
+/// place. Two properties are worth pinning: the challenge does not name a method the
+/// endpoint refuses, and naming one is a **bad request** rather than a wrong code — it
+/// must not spend one of the five attempts, because it was never a guess.
+#[tokio::test]
+async fn a_method_the_contract_does_not_offer_is_a_bad_request_and_costs_no_attempt() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let email = Harness::email("webauthn");
+    let provisioned = harness
+        .provision(&email, "an-administrator-passphrase")
+        .await;
+
+    let (status, _, body) = harness.login(&email, "an-administrator-passphrase").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let offered = body["methods"].as_array().expect("methods");
+    assert!(
+        !offered.iter().any(|method| method == "webauthn"),
+        "the challenge must not offer a method the endpoint refuses: {body}"
+    );
+    let challenge_id = body["challengeId"]
+        .as_str()
+        .expect("a challenge id")
+        .to_string();
+
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/mfa/challenge",
+            Some(json!({
+                "challengeId": challenge_id,
+                "method": "webauthn",
+                "code": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0",
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["type"], "about:blank#validation-failed");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("webauthn"),
+        "the refusal names the method it refused: {body}"
+    );
+
+    // Nothing was spent: the challenge still answers to a real code.
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/mfa/challenge",
+            Some(json!({
+                "challengeId": challenge_id,
+                "method": "totp",
+                "code": code_now(&provisioned.secret),
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// The other half of X11: enrolment offers `totp` and nothing else, and says so.
+#[tokio::test]
+async fn webauthn_cannot_be_enrolled() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let email = Harness::email("enrol-webauthn");
+    let cookie = admin_cookie(&harness, &email, "an-administrator-passphrase").await;
+
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            "/v1/admin/auth/mfa/enrol",
+            Some(json!({ "method": "webauthn" })),
+            &[("cookie", cookie)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["type"], "about:blank#validation-failed");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("webauthn"),
+        "{body}"
+    );
+}
+
 #[tokio::test]
 async fn a_recovery_code_answers_the_challenge_once() {
     let Some(harness) = Harness::new().await else {

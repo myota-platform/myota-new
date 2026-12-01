@@ -273,8 +273,8 @@ Two front ends, two authentication surfaces, one identity store.
 | Login entry | `/v1/auth/*` | `/v1/admin/auth/*` |
 | Session cookie | `__Host-myota_sid` | `__Host-myota_admin_sid` |
 | Token audience | `participant` | `admin` |
-| Second factor | optional | **required** (TOTP or WebAuthn) |
-| Session lifetime | 30 days idle / 90 days absolute | 30 minutes idle / 8 hours absolute |
+| Second factor | optional | **required** (TOTP) |
+| Session lifetime | 30 minutes idle / 8 hours absolute | 2 hours idle / 7 days absolute |
 | Requires role | any active account | active role with `admin.*` scope |
 | Cookie path | `/` | `/` (audience-checked, not path-scoped) |
 

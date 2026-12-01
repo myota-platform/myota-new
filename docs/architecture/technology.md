@@ -50,7 +50,7 @@ Two services have a specific reason to leave Go:
 - **`core` → Rust.** Authentication is the surface that ends the project if it
   is wrong. SQLx verifies every query against the live schema at compile time, so
   a migration that drops a column breaks the build rather than production.
-  `argon2` and `webauthn-rs` are first-class. This is the one place where the
+  `argon2` and `ed25519-dalek` are first-class. This is the one place where the
   extra toolchain is worth its cost.
 - **`geodata` → Rust.** The import pipeline is the only genuinely CPU-bound part
   of the system. `geozero` streams shapefiles without loading them, `proj4rs`
@@ -79,7 +79,10 @@ that cannot be unit-tested with the code. The requirement is that the gateway
 - `axum` 0.8 on Tokio; tower middleware for tracing, timeouts, body limits.
 - `sqlx` with the `postgres`, `uuid`, `time`, `json` features; `sqlx::query!`
   macros verified against a migrated database in CI.
-- `argon2` for password hashing, `webauthn-rs` for passkeys, `totp-rs` for TOTP.
+- `argon2` for password hashing, and TOTP built on `hmac` + `sha1` rather than `totp-rs`,
+  whose dependency tree pulls `time` and `icu` and does not support Rust 1.85. Passkeys are
+  not implemented; `webauthn-rs` needs Rust 1.89 and OpenSSL, so neither the contract nor
+  the service offers them ([ADR-0023](../decisions/0023-totp-is-the-only-second-factor.md)).
 - `tower-sessions` or a hand-rolled session store — the session table is already
   in `myota_core`; a library that hides it is working against the design.
 
