@@ -95,7 +95,7 @@ func newHarness(t *testing.T, configure func(*harnessConfig)) *harness {
 	}
 	verifier := session.NewVerifier(session.StaticKeys{"test-key": settings.publicKey}, settings.config.JWTIssuer)
 
-	service := New(configuration, upstreams, verifier, reference, NewMetrics())
+	service := New(configuration, upstreams, verifier, reference, NewMetrics(upstreams))
 	server := httptest.NewServer(service.Handler())
 	t.Cleanup(server.Close)
 

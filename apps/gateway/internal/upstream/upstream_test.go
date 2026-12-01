@@ -281,3 +281,76 @@ func assertProblem(t *testing.T, recorder *httptest.ResponseRecorder, want probl
 	}
 	return detail
 }
+
+// The breaker wired into the proxy: a hung upstream must stop being attempted, and the refusal
+// must be a problem detail a client can parse — not a bare 502 from the proxy's default.
+func TestAnOpenCircuitStopsReachingTheUpstream(t *testing.T) {
+	// A handler that always times out: the proxy's error handler records a failure each time.
+	hung := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}), 20*time.Millisecond)
+
+	// Fail it open.
+	for range breakerFailures {
+		response := httptest.NewRecorder()
+		hung.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/probe", nil))
+		if response.Code != http.StatusGatewayTimeout {
+			t.Fatalf("attempt returned %d, want 504", response.Code)
+		}
+	}
+	if !hung.CircuitOpen() {
+		t.Fatal("the circuit did not open after repeated timeouts")
+	}
+
+	// Now a request must be refused without being attempted: 503, problem+json, and the
+	// upstream never sees it.
+	response := httptest.NewRecorder()
+	hung.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/probe", nil))
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503 from an open circuit", response.Code)
+	}
+	if got := response.Header().Get("Content-Type"); got != "application/problem+json" {
+		t.Fatalf("content type %q, want application/problem+json", got)
+	}
+	if body := response.Body.String(); !strings.Contains(body, "circuit is open") {
+		t.Fatalf("body does not say the circuit is open: %s", body)
+	}
+	if rejected := hung.Rejections(); rejected != 1 {
+		t.Fatalf("%d rejections recorded, want 1", rejected)
+	}
+}
+
+// A successful response must not count as a failure, and must leave the circuit closed.
+func TestASuccessfulResponseLeavesTheCircuitClosed(t *testing.T) {
+	service := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}), time.Second)
+
+	for range breakerFailures + 2 {
+		response := httptest.NewRecorder()
+		service.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/x", nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("status %d", response.Code)
+		}
+	}
+	if service.CircuitOpen() {
+		t.Fatal("successful responses opened the circuit")
+	}
+}
+
+// A 5xx from a working upstream is not a breaker failure: it answered, and failing fast on a
+// bad request or a bug would turn a degraded service into an unavailable one.
+func TestAFiveHundredIsNotABreakerFailure(t *testing.T) {
+	service := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}), time.Second)
+
+	for range breakerFailures + 2 {
+		response := httptest.NewRecorder()
+		service.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/x", nil))
+	}
+	if service.CircuitOpen() {
+		t.Fatal("5xx responses opened the circuit")
+	}
+}

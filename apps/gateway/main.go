@@ -86,7 +86,7 @@ func run() error {
 		return err
 	}
 
-	service := gateway.New(configuration, upstreams, verifier, reference, gateway.NewMetrics())
+	service := gateway.New(configuration, upstreams, verifier, reference, gateway.NewMetrics(upstreams))
 
 	server := &http.Server{
 		Addr:    configuration.ListenAddress,

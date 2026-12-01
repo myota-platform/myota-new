@@ -141,13 +141,15 @@ stateless configuration, not a counter. Two replicas answering CORS identically 
 correct; two replicas each counting to 100 is not.
 
 The sentence that used to follow — "anything that accumulates state across requests,
-rate limits *and circuit breakers*, lives in Traefik" — is wrong for breakers, and
-the failure table above promises one. A rate limit that is per-replica breaks a
-security control; a circuit breaker that is per-replica protects each replica and
-multiplies nothing. Traefik's open-source middleware set has no circuit breaker
-either, so the promise had nowhere to live. Tracked as **X1**; until it lands, an
-upstream that is down is discovered by every request timing out rather than by the
-first five failing.
+rate limits *and circuit breakers*, lives in Traefik" — is wrong for breakers. A rate
+limit that is per-replica breaks a security control; a circuit breaker that is per-replica
+protects each replica and multiplies nothing. Traefik's open-source middleware set has no
+circuit breaker either, so the promise had nowhere to live — and it now lives in the gateway,
+in `internal/upstream/breaker.go`, one breaker per upstream per replica.
+
+It counts **transport failures only** — a timeout or a connection error — because those are
+what "the upstream is not answering" means. A 5xx from a working upstream is not counted:
+failing fast on a slow query would take a degraded service and make it unavailable.
 
 ### The administrator audience
 
@@ -241,7 +243,11 @@ product would add a control plane, a CRD, and an admin API to replace them.
 | Connection refused | `503` `problem+json`, `type=about:blank#upstream-unavailable` |
 | Timeout (10 s default) | `504` |
 | 5xx from upstream | passed through with request id attached |
-| Circuit open (5 failures / 10 s) | `503` immediately, retried after 30 s |
+| Circuit open (5 transport failures / 10 s) | `503` `problem+json` immediately, no connection attempted; after 30 s one probe is allowed, and its success closes the circuit or its failure reopens it |
 
 The gateway never retries a mutating request — idempotency is the caller's
 contract, expressed with `Idempotency-Key`, and services enforce it.
+
+Two metrics make the circuit observable: `gateway_upstream_circuit_open` (1 while it is open)
+and `gateway_upstream_circuit_rejections_total`. Both are read from the breaker at scrape time,
+so a replica that restarted reports a closed circuit rather than the last value it pushed.

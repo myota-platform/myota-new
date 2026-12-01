@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/myota-platform/myota-new/apps/gateway/internal/problem"
@@ -61,6 +62,14 @@ type Service struct {
 	mutex   sync.Mutex
 	healthy bool
 	checked time.Time
+
+	// breaker is this replica's view of whether the upstream is answering at all. Per
+	// instance, because that is what a breaker is for — see breaker.go.
+	breaker *Breaker
+	// rejections counts requests refused by the breaker, for a metric. Atomic rather than
+	// behind the breaker's lock: it is read on a scrape, and a scrape must not contend with
+	// the request path.
+	rejections atomic.Int64
 }
 
 // New builds a Service. baseURL must be absolute and include the scheme.
@@ -76,7 +85,7 @@ func New(name, baseURL string, timeout time.Duration, transport http.RoundTrippe
 		timeout = DefaultRequestTimeout
 	}
 
-	service := &Service{Name: name, base: parsed}
+	service := &Service{Name: name, base: parsed, breaker: NewBreaker()}
 
 	// The deadline belongs to the whole exchange — headers and body — so it is
 	// applied as a transport, where the cancel function has a lifetime that ends with
@@ -104,9 +113,16 @@ func New(name, baseURL string, timeout time.Duration, transport http.RoundTrippe
 		},
 		Transport: transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// A transport failure is what the breaker counts: the upstream did not answer.
+			recordAttempt(r.Context(), true)
 			writeUpstreamFailure(w, r, name, err)
 		},
-		ModifyResponse: normaliseServerError,
+		ModifyResponse: func(response *http.Response) error {
+			// It answered — even with a 5xx, which is a working upstream with a bad
+			// request or a bug, not one that should be failed fast.
+			recordAttempt(response.Request.Context(), false)
+			return normaliseServerError(response)
+		},
 	}
 
 	service.client = &http.Client{Timeout: probeTimeout}
@@ -115,7 +131,61 @@ func New(name, baseURL string, timeout time.Duration, transport http.RoundTrippe
 }
 
 // Handler returns the proxy handler for this upstream.
-func (s *Service) Handler() http.Handler { return s.proxy }
+//
+// It is the proxy wrapped in the breaker: a request refused by an open circuit is answered
+// here, before the proxy sees it, so it costs one mutex and one response rather than a
+// connection and a 10 s deadline.
+func (s *Service) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.breaker.Allow() {
+			s.rejections.Add(1)
+			slog.WarnContext(r.Context(), "upstream circuit open",
+				"upstream", s.Name, "path", r.URL.Path,
+				"request_id", requestid.FromContext(r.Context()))
+			// 503 rather than 504: the upstream is not slow for this request, it is being
+			// kept out of the path. A caller retries later, which is the same advice a
+			// refused connection gets.
+			problem.Write(w, r, problem.TypeUpstreamUnavailable, http.StatusServiceUnavailable,
+				fmt.Sprintf("%s is not being attempted: its circuit is open after repeated failures.", s.Name))
+			return
+		}
+		s.proxy.ServeHTTP(w, r.WithContext(withAttempt(r.Context(), s.breaker)))
+	})
+}
+
+// BreakerState is the circuit's state as a word, for a metric or a log line.
+func (s *Service) BreakerState() string { return s.breaker.State() }
+
+// CircuitOpen reports whether the breaker is currently refusing requests.
+func (s *Service) CircuitOpen() bool { return s.breaker.FailFast() }
+
+// Rejections is how many requests the breaker has refused since start.
+func (s *Service) Rejections() int64 { return s.rejections.Load() }
+
+// ── per-request breaker accounting ───────────────────────────────────────────
+//
+// Exactly one outcome per allowed request, whichever of the proxy's two callbacks fires
+// first. `sync.Once` rather than a flag: a request that fails while its response is being
+// modified can reach both, and recording twice would count one failure as two.
+
+type attemptKey struct{}
+
+type attempt struct {
+	once    sync.Once
+	breaker *Breaker
+}
+
+func withAttempt(ctx context.Context, breaker *Breaker) context.Context {
+	return context.WithValue(ctx, attemptKey{}, &attempt{breaker: breaker})
+}
+
+func recordAttempt(ctx context.Context, failed bool) {
+	value, ok := ctx.Value(attemptKey{}).(*attempt)
+	if !ok {
+		return
+	}
+	value.once.Do(func() { value.breaker.Record(failed) })
+}
 
 // writeUpstreamFailure maps a transport error to a problem detail.
 //

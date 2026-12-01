@@ -445,6 +445,13 @@ specific binary; otherwise an already-downloaded build is discovered.
   `IngressRoute` per host with `PathPrefix(`/v1`)` and an explicit priority above the
   front end's catch-all. Same origin for the app and its API is what keeps the session
   cookie first-party and keeps CORS out of the design.
+- **The circuit breaker is per replica, in the gateway, and counts only transport failures.**
+  Five timeouts or connection errors inside ten seconds open it for thirty; an open circuit
+  answers `503` `problem+json` without attempting a connection, and one probe after the
+  cool-off decides whether it closes. A rate limit would be wrong per replica because the budget
+  would multiply; a breaker is right per replica for the same reason
+  ([ADR-0005](docs/decisions/0005-horizontal-scaling.md)); a 5xx is not a breaker failure,
+  because the upstream answered. Do not move it into Traefik.
 - **Evidence is unencrypted at rest, by decision** — Silo is a store we operate, so a
   bucket-level key would live on the same disk as the data it protects
   ([ADR-0021](docs/decisions/0021-evidence-is-unencrypted-because-we-operate-the-store.md)).

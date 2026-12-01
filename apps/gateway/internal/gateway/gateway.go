@@ -55,7 +55,7 @@ func New(
 	metrics *Metrics,
 ) *Gateway {
 	if metrics == nil {
-		metrics = NewMetrics()
+		metrics = NewMetrics(upstreams)
 	}
 	gateway := &Gateway{
 		config:     configuration,

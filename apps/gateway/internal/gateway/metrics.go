@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/myota-platform/myota-new/apps/gateway/internal/upstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -26,8 +28,9 @@ type Metrics struct {
 	healthy  *prometheus.GaugeVec
 }
 
-// NewMetrics builds an empty registry with the gateway's collectors registered.
-func NewMetrics() *Metrics {
+// NewMetrics builds a registry with the gateway's collectors registered, including the
+// per-upstream circuit gauges, which need the set to read from.
+func NewMetrics(services *upstream.Set) *Metrics {
 	registry := prometheus.NewRegistry()
 	metrics := &Metrics{
 		registry: registry,
@@ -49,6 +52,29 @@ func NewMetrics() *Metrics {
 		}, []string{"upstream"}),
 	}
 	registry.MustRegister(metrics.requests, metrics.duration, metrics.healthy)
+	// The circuit's state, read from each upstream's breaker at scrape time rather than
+	// pushed on every transition: a gauge that is only set when it changes reports the
+	// wrong value after a restart, and this is two atomic reads per scrape.
+	for _, service := range services.Names() {
+		upstream, _ := services.Get(service)
+		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name:        "gateway_upstream_circuit_open",
+			Help:        "1 when the circuit breaker for an upstream is open, 0 when it is closed or half-open.",
+			ConstLabels: prometheus.Labels{"upstream": service},
+		}, func() float64 {
+			if upstream.CircuitOpen() {
+				return 1
+			}
+			return 0
+		}))
+		registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name:        "gateway_upstream_circuit_rejections_total",
+			Help:        "Requests refused by an open circuit, before any connection to the upstream.",
+			ConstLabels: prometheus.Labels{"upstream": service},
+		}, func() float64 {
+			return float64(upstream.Rejections())
+		}))
+	}
 	// Go runtime and process collectors: GC pause and open file descriptors are the
 	// two things that explain a gateway that is up but slow, and they cost nothing.
 	registry.MustRegister(prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
