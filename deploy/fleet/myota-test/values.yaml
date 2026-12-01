@@ -107,5 +107,5 @@ images:
   admin-web: ghcr.io/myota-platform/myota-new-admin-web@sha256:5266341ed0765f76ca94e5fa8304cd819982b8fcb2e7ed3c9e0f3e83252afbd7
   core: ghcr.io/myota-platform/myota-new-core@sha256:6ffb9de4437f92053cc72cdfda6cff6b1855551cf8da7d97b381e3c6571a39ca
   gateway: ghcr.io/myota-platform/myota-new-gateway@sha256:f61fa4d9c5c8418193fb33e8d5aa439b4881a0728a630495b865f4c1be6a1e90
-  geodata: ghcr.io/myota-platform/myota-new-geodata@sha256:78237f3b1e4a771fef39fefeb9b41c3b6d4890ff3bfadf52bc97bdd5fb8a10c4
+  geodata: ghcr.io/myota-platform/myota-new-geodata@sha256:d63cbc464a86b3ef5aa2250688986fd681c882d47c3aa384578e3d1b60c141dc
   participant-web: ghcr.io/myota-platform/myota-new-participant-web@sha256:23bfcb50df09202b18a0f0e466005d936338d3b8ef0515ca0e31452306a0a3fb
