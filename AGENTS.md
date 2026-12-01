@@ -424,6 +424,17 @@ specific binary; otherwise an already-downloaded build is discovered.
   Production is not deployed yet; when it is, its workloads and this workspace's
   GitRepos share one namespace. Never `kubectl delete namespace myota` — that is
   production and the deploy intent in one command.
+- **The records bucket is backed up before production may issue a certificate**
+  ([ADR-0020](docs/decisions/0020-backups-are-deferred-until-production.md)).
+  `myota-prod-records` holds objects that cannot be regenerated — a certificate the
+  participant earned — on one node's one disk, so a lost disk is a lost award. The
+  backup is deferred while production has no workloads; `tools/check_backup_gate.py`
+  runs in `make checks-static` and **fails the build** the moment
+  `deploy/fleet/myota/values.yaml` appears without a backup CronJob, a SOPS-encrypted
+  destination credential and a written restore procedure. Landing the production
+  bundle therefore forces the choice ADR-0020 leaves open: Hetzner Storage Box with
+  restic, an S3 provider with object lock, or native replication on top of either.
+  Do not delete that check to unblock a build.
 - Hostnames follow the existing cluster convention — `aprs.ea7klk.es` and
   `aprs-admin.ea7klk.es` — so participant and admin are always a pair, never one
   host with two audiences behind a path.
