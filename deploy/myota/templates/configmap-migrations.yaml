@@ -3,8 +3,11 @@ The migrations, as ConfigMaps, one per database.
 
 The SQL lives in `deploy/myota/db/` and is rendered here rather than baked into an image,
 so a migration is reviewed in the same pull request as the chart change that ships it. The
-files are applied in filename order: `000_` shared, `010_` the database's baseline, `020_`
-the trigger.
+files are applied in filename order: `000_` and `002_` shared (the ops schema), the
+database's `010_baseline.sql`, then every later numbered file — `020_updated_at.sql` for
+the trigger, and one file per reshaping change such as `020_narrowing.sql`. A change that
+alters what the baseline creates belongs in its own numbered file, not appended to the
+baseline: the baseline is the shape a new database gets.
 */ -}}
 {{- $root := . }}
 {{- range $name, $db := .Values.databases }}

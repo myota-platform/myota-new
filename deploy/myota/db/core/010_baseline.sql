@@ -266,9 +266,12 @@ CREATE TABLE IF NOT EXISTS account_role (
     role_code         text        NOT NULL REFERENCES role_definition (role_code),
     -- Null means the grant is not scoped to a programme.
     programme_id      uuid,
-    jurisdiction_code text,
-    entity_type_code  text,
-    scopes            jsonb       NOT NULL DEFAULT '{}'::jsonb,
+    -- What this grant confers, when it confers less than the role carries. Empty means no
+    -- narrowing and is the common case; a non-empty list can only name scopes the role
+    -- already holds, so it shrinks a grant and never invents a permission
+    -- (ADR-0024). Same type as `role_definition.scopes`, because they are the same kind
+    -- of value and comparing them should not need a cast.
+    scopes            text[]      NOT NULL DEFAULT '{}',
     valid_to          timestamptz,
     created_at        timestamptz NOT NULL DEFAULT now(),
     updated_at        timestamptz NOT NULL DEFAULT now()
@@ -336,17 +339,10 @@ CREATE INDEX IF NOT EXISTS account_role_open
 CREATE INDEX IF NOT EXISTS account_role_programme
     ON account_role (programme_id) WHERE valid_to IS NULL;
 
-CREATE TABLE IF NOT EXISTS approver_scope (
-    id               uuid        PRIMARY KEY,
-    programme_id     uuid        NOT NULL,
-    entity_type_code text        NOT NULL,
-    account_id       uuid        NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    created_at       timestamptz NOT NULL DEFAULT now(),
-    updated_at       timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS approver_scope_unique
-    ON approver_scope (programme_id, entity_type_code, account_id);
+-- `approver_scope` used to live here: a per-(programme, entity type) list of who may
+-- approve. Nothing read it, so it was a table that looked like a control and was not one;
+-- migration 020 drops it from databases that already have it, and the narrowing it was
+-- reaching for is `account_role.scopes` (ADR-0024).
 
 -- ───────────────────────────────────────────────────────────────────────────────
 -- Programmes

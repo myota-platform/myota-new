@@ -187,16 +187,21 @@ Roles are rows, not a hierarchy:
 
 ```
 role_definition:  role_code, display_name, scopes[]
-account_role:     account_id, role_code, programme_id?, jurisdiction_code?, valid_to
+account_role:     account_id, role_code, programme_id?, scopes[], valid_to
 ```
 
-Effective scopes for a request are the union of scopes from all open
-`account_role` rows for the account, optionally narrowed by programme:
+`account_role.scopes` **narrows**: empty means the role's scopes in full, and a non-empty
+list can only name scopes the role already carries. It cannot widen a grant, so a role
+remains the only place permissions come from (ADR-0024).
+
+Effective scopes for a request are the union, across open grants, of each grant's role
+scopes narrowed by that grant's own list — optionally filtered by programme:
 
 ```
 scope_granted?(account, scope, programme) =
     ∃ role ∈ open_roles(account)
-      where scope ∈ role.scopes
+      where scope ∈ role.definition_scopes
+        and (role.scopes is empty or scope ∈ role.scopes)   -- the narrowing
         and (role.programme_id is null or role.programme_id = programme)
 ```
 

@@ -17,10 +17,12 @@ Two modes:
                conventions require and the trigger in 020_updated_at.sql depends on
   ownership    no table appears in two databases' baselines — the one rule the whole
                design rests on (ADR-0001)
-  order        every `ALTER TABLE <t>` comes after `CREATE TABLE <t>`, because a fresh
-               database applies the file top to bottom and an ALTER cannot run before its
-               table exists. Additive changes live at the end of the baseline for exactly
-               this reason, and this check is what makes that a rule rather than a habit.
+  order        every `ALTER TABLE <t>` comes after `CREATE TABLE <t>` in the order the
+               runner applies the files — 010 first, then each numbered migration by name.
+               A fresh database applies them in that order, so an ALTER that arrives before
+               its table fails on a first run and passes on every run after, which is the
+               worst kind of schema bug. Additive changes live at the end of the baseline;
+               a change that reshapes what exists lives in its own numbered file.
 
 `--apply` is the integration check: it creates three databases, applies each one's
 migrations in order, applies them a second time, and asserts the second pass changes
@@ -157,32 +159,38 @@ def baseline_for(directory: str) -> Path:
     return path
 
 
-def check_alter_order(baseline: Path) -> list[str]:
+def check_alter_order(files: list[Path]) -> list[str]:
     """Every `ALTER TABLE` must appear after the `CREATE TABLE` it changes.
 
-    A fresh database applies the file from the top, so an `ALTER TABLE` placed next to a
-    related change but above the table's own `CREATE` fails on a first run and passes on
-    every run after — the worst kind of schema bug, and one CI caught because it builds a
-    database from nothing.
+    The order is the runner's: the files of one database in name order (`010_baseline.sql`,
+    then `020_…`, `030_…`), accumulating the tables created so far. A fresh database applies
+    them in exactly that sequence, so an `ALTER TABLE` placed above its table's own `CREATE`
+    fails on a first run and passes on every run after — the worst kind of schema bug, and
+    one CI caught because it builds a database from nothing.
+
+    Checking the files together rather than one at a time is what lets a numbered migration
+    alter a table the baseline created. Checking each file alone would have made every such
+    file a false positive, and the escape hatch for that is to stop running the check.
     """
     problems: list[str] = []
     created: set[str] = set()
-    text = baseline.read_text(encoding="utf-8")
 
-    for number, line in enumerate(text.splitlines(), start=1):
-        stripped = line.strip()
-        create_change = SQL_CREATE.search(stripped)
-        if create_change:
-            created.add(create_change.group(1).lower())
-            continue
-        alter = SQL_ALTER.search(stripped)
-        if alter:
-            table = alter.group(1).lower()
-            if table not in created:
-                problems.append(
-                    f"{baseline.relative_to(REPO_ROOT)}:{number}: ALTER TABLE {table} comes "
-                    f"before any CREATE TABLE {table}; a fresh database would fail here"
-                )
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            create_change = SQL_CREATE.search(stripped)
+            if create_change:
+                created.add(create_change.group(1).lower())
+                continue
+            alter = SQL_ALTER.search(stripped)
+            if alter:
+                table = alter.group(1).lower()
+                if table not in created:
+                    problems.append(
+                        f"{path.relative_to(REPO_ROOT)}:{number}: ALTER TABLE {table} comes "
+                        f"before any CREATE TABLE {table}; a fresh database would fail here"
+                    )
     return problems
 
 
@@ -191,11 +199,11 @@ def check() -> list[str]:
     if not DOC.exists():
         return [f"{DOC.relative_to(REPO_ROOT)} does not exist"]
 
-    # The ordering rule, for every baseline, before the document checks: a file that cannot
-    # be applied from nothing fails a fresh database, and the document cannot describe a
-    # database that does not build.
-    for baseline in sorted(DB_ROOT.glob("*/0*.sql")):
-        problems.extend(check_alter_order(baseline))
+    # The ordering rule, for every database's set of files in runner order, before the
+    # document checks: a set that cannot be applied from nothing fails a fresh database, and
+    # the document cannot describe a database that does not build.
+    for directory in sorted({path.parent for path in DB_ROOT.glob("*/0*.sql")}):
+        problems.extend(check_alter_order(sorted(directory.glob("0*.sql"))))
 
     sections = document_sections()
     shared_ops = DB_ROOT / "shared" / "000_ops_schema.sql"

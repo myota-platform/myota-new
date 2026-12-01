@@ -29,9 +29,9 @@ A service is defined by the database it exclusively owns.
 Consequences that follow directly:
 
 1. **Identity and Programmes merge into `core`.** Programme configuration is
-   authorization input: `account_role.programme_id` and `approver_scope` scope a
-   grant to a programme. One service means the check is a join, not a round trip
-   that cannot participate in the transaction.
+   authorization input: `account_role.programme_id` scopes a grant to a programme,
+   and `account_role.scopes` narrows what it confers (ADR-0024). One service means the
+   check is a join, not a round trip that cannot participate in the transaction.
 2. **No other service may connect to a database it does not own.** Enforcement is
    mechanical: each deployment mounts exactly one database secret.
 3. **Cross-service identifiers are opaque UUIDs without foreign keys.** There are

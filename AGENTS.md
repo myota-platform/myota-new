@@ -98,9 +98,19 @@ most important rule in this repository.
   `x-internal`, so the composer leaves it out and the gateway has no route for it
   ([ADR-0013](docs/decisions/0013-service-to-service-authorisation.md)).
 - **Delegation is bounded by what the actor holds.** A grant is refused with
-  `403 about:blank#scope-not-held` unless every scope the role carries is one the actor
-  holds *for the same programme*, and no actor can revoke their own last administrator
-  role. Both rules live in `apps/core/src/authority.rs` and are evaluated at write time.
+  `403 about:blank#scope-not-held` unless every scope the *grant will confer* is one the actor
+  holds *for the same programme*, and no actor can revoke their own last administrator role.
+  Both rules live in `apps/core/src/authority.rs` and are evaluated at write time.
+- **A grant narrows its role and cannot widen it** ([ADR-0024](docs/decisions/0024-a-grant-narrows-its-role.md)).
+  `account_role.scopes` is `text[]`: empty means the role's scopes in full, and a non-empty list
+  is accepted only when every entry is one the role already carries — a scope outside the role is
+  a `400`, not a grant. The narrowing is applied through the single predicate
+  `authority::CONFERRED_SCOPE_PREDICATE`, which **all three** scope readers use: `Authority::scopes`
+  (the decision endpoint), `Authority::holds` (the route guard) and `auth::scopes_for` (the token's
+  `scp` claim). Add a fourth reader and it must use that predicate too, or a narrowed grant will
+  pass one check and fail another. Regional review is **not** implemented — do not reintroduce
+  `jurisdiction_code`, `entity_type_code` or an `approver_scope` table as a placeholder; X25 carries
+  the feature with its entry criteria.
 
 - **An award is computed, not approved.** Conditions are a closed vocabulary validated when a
   definition is written; evaluation is a job over the participant's own log; a satisfied request

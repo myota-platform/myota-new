@@ -108,8 +108,9 @@ pub struct GrantView {
     pub role_code: String,
     /// The programme it is scoped to, if any.
     pub programme_id: Option<Uuid>,
-    /// The jurisdiction narrowing, if any.
-    pub jurisdiction_code: Option<String>,
+    /// The narrowing, if the grant confers fewer scopes than its role carries. Empty
+    /// means the role's scopes in full.
+    pub scopes: Vec<String>,
     /// When it was granted.
     pub granted_at: DateTime<Utc>,
     /// When it stops applying.
@@ -208,7 +209,7 @@ async fn list_admins(
                               'id', r.id,
                               'roleCode', r.role_code,
                               'programmeId', r.programme_id,
-                              'jurisdictionCode', r.jurisdiction_code,
+                              'scopes', to_jsonb(r.scopes),
                               'grantedAt', r.created_at,
                               'validTo', r.valid_to) ORDER BY r.created_at)
                      FROM account_role r
@@ -592,7 +593,7 @@ async fn load_account(pool: &PgPool, account_id: Uuid) -> Result<AdminAccount, P
                               'id', r.id,
                               'roleCode', r.role_code,
                               'programmeId', r.programme_id,
-                              'jurisdictionCode', r.jurisdiction_code,
+                              'scopes', to_jsonb(r.scopes),
                               'grantedAt', r.created_at,
                               'validTo', r.valid_to) ORDER BY r.created_at)
                      FROM account_role r

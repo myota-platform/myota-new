@@ -712,6 +712,270 @@ async fn a_grant_publishes_the_role_changed_event_with_the_open_sessions() {
     );
 }
 
+/// X13, ADR-0024: a grant can confer less than its role carries.
+///
+/// `programme_admin` carries four scopes. Granted narrowed to one, the account must hold
+/// exactly that one — through the scopes endpoint, through the decision endpoint, and
+/// through the route guard in `Authority::holds`, which is the third place that answers
+/// the question and the one an implementation is most likely to forget.
+#[tokio::test]
+async fn a_narrowed_grant_confers_only_the_scopes_it_names() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let token = service_token(&harness).await;
+    let programme = create_programme(&harness, "narrow").await;
+
+    let email = Harness::email("narrowed");
+    let account_id = harness
+        .account_with_role(&email, "an-administrator-passphrase", "support")
+        .await;
+    harness
+        .grant_directly_narrowed(
+            account_id,
+            "programme_admin",
+            Some(programme),
+            &["geodata.review".to_string()],
+        )
+        .await;
+
+    let authority = myota_core::authority::Authority {
+        pool: &harness.pool,
+    };
+    let scopes = authority
+        .scopes(account_id, Some(programme))
+        .await
+        .expect("the effective scopes")
+        .scopes;
+    assert!(
+        scopes.iter().any(|scope| scope == "geodata.review"),
+        "the narrowed scope must be held: {scopes:?}"
+    );
+    for withheld in ["programmes.manage", "geodata.import", "awards.manage"] {
+        assert!(
+            !scopes.iter().any(|scope| scope == withheld),
+            "{withheld} is carried by the role and was narrowed away: {scopes:?}"
+        );
+    }
+
+    // The decision endpoint agrees, which is the path `geodata` and `activity` ask on.
+    let (_, body) = authorize(
+        &harness,
+        &token,
+        json!({ "accountId": account_id, "scope": "programmes.manage", "programmeId": programme }),
+    )
+    .await;
+    assert_eq!(body["allowed"], false, "{body}");
+
+    let (_, body) = authorize(
+        &harness,
+        &token,
+        json!({ "accountId": account_id, "scope": "geodata.review", "programmeId": programme }),
+    )
+    .await;
+    assert_eq!(body["allowed"], true, "{body}");
+
+    // And the route guard, which reads the database rather than the answer above.
+    assert!(!authority
+        .holds(account_id, "programmes.manage")
+        .await
+        .expect("a scope question"));
+    assert!(authority
+        .holds(account_id, "geodata.review")
+        .await
+        .expect("a scope question"));
+
+    // The grant row reports the narrowing, so an operator can see why.
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT scopes FROM account_role
+          WHERE account_id = $1 AND role_code = 'programme_admin' AND valid_to IS NULL",
+    )
+    .bind(account_id)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("the narrowing");
+    assert_eq!(stored, vec!["geodata.review".to_string()]);
+}
+
+/// The acceptance criterion X13 named: two grants of one role, narrowed differently.
+///
+/// The narrowing is per grant, not per role and not per account, so the same role granted
+/// for two programmes can confer different things in each. Reading it as a property of the
+/// account would have made this impossible; reading it as a property of the grant is what
+/// makes a regional or partial grant expressible at all.
+#[tokio::test]
+async fn the_same_role_granted_twice_with_different_narrowings_unions_per_programme() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let token = service_token(&harness).await;
+    let programme_narrow = create_programme(&harness, "narrow-a").await;
+    let programme_full = create_programme(&harness, "full-b").await;
+
+    let email = Harness::email("two-narrowings");
+    let account_id = harness
+        .account_with_role(&email, "an-administrator-passphrase", "support")
+        .await;
+    harness
+        .grant_directly_narrowed(
+            account_id,
+            "programme_admin",
+            Some(programme_narrow),
+            &["geodata.review".to_string()],
+        )
+        .await;
+    harness
+        .grant_directly(account_id, "programme_admin", Some(programme_full))
+        .await;
+
+    // A: narrowed — the role's other three scopes are withheld here.
+    let (_, body) = authorize(
+        &harness,
+        &token,
+        json!({ "accountId": account_id, "scope": "programmes.manage", "programmeId": programme_narrow }),
+    )
+    .await;
+    assert_eq!(body["allowed"], false, "{body}");
+
+    // B: the same role, unnarrowed — the same scope is held there.
+    let (_, body) = authorize(
+        &harness,
+        &token,
+        json!({ "accountId": account_id, "scope": "programmes.manage", "programmeId": programme_full }),
+    )
+    .await;
+    assert_eq!(body["allowed"], true, "{body}");
+
+    // And both answer for the scope they share.
+    for programme in [programme_narrow, programme_full] {
+        let (_, body) = authorize(
+            &harness,
+            &token,
+            json!({ "accountId": account_id, "scope": "geodata.review", "programmeId": programme }),
+        )
+        .await;
+        assert_eq!(body["allowed"], true, "{programme}: {body}");
+    }
+}
+
+/// A narrowing narrows. It cannot name a scope the role does not carry, because that would
+/// make the grant a place permissions come from rather than a place they are limited.
+#[tokio::test]
+async fn a_grant_cannot_invent_a_scope_the_role_does_not_carry() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+
+    let actor_email = Harness::email("inventor");
+    let actor = harness
+        .provision(&actor_email, "an-administrator-passphrase")
+        .await;
+    let session = harness
+        .sign_in(&actor_email, "an-administrator-passphrase", &actor.secret)
+        .await;
+    harness
+        .make_fresh(
+            &session.cookie,
+            "an-administrator-passphrase",
+            &actor.secret,
+        )
+        .await;
+
+    let target_email = Harness::email("inventee");
+    let target = harness
+        .account_with_role(&target_email, "an-administrator-passphrase", "support")
+        .await;
+
+    // `programme_reviewer` carries `geodata.review` and nothing else. The actor holds
+    // `programmes.manage`, so this is not a scope question — it is a role question, and
+    // the answer must not depend on what the actor happens to hold.
+    let (status, _, body) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/identity/admins/{target}/roles"),
+            Some(json!({ "roleCode": "programme_reviewer", "scopes": ["programmes.manage"] })),
+            &[("cookie", session.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["type"], "about:blank#validation-failed");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("programmes.manage"),
+        "the refusal names the invented scope: {body}"
+    );
+
+    let granted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM account_role WHERE account_id = $1 AND role_code = 'programme_reviewer')",
+    )
+    .bind(target)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("checking the grant");
+    assert!(!granted, "a refused grant must not exist");
+}
+
+/// The narrowing reaches the token's scopes, not just the decision endpoint.
+///
+/// `auth::scopes_for` computes the `scp` claim and is a second query that answers "what
+/// does this account hold". Both use one predicate for exactly this reason: a narrowing
+/// honoured in one and not the other is a grant that reads narrow and signs in wide.
+#[tokio::test]
+async fn a_narrowed_grant_mints_a_token_with_only_the_narrowed_scopes() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+
+    let email = Harness::email("narrowed-token");
+    let provisioned = harness
+        .provision(&email, "an-administrator-passphrase")
+        .await;
+
+    // `provision` grants `platform_admin`, which carries every scope, so the narrowing
+    // could not be observed. Replaced with a single narrowed grant: the account's whole
+    // authority is `programme_admin` limited to `geodata.review`.
+    sqlx::query("DELETE FROM account_role WHERE account_id = $1")
+        .bind(provisioned.account_id)
+        .execute(&harness.pool)
+        .await
+        .expect("clearing the bootstrap grant");
+    harness
+        .grant_directly_narrowed(
+            provisioned.account_id,
+            "programme_admin",
+            None,
+            &["geodata.review".to_string()],
+        )
+        .await;
+
+    let session = harness
+        .sign_in(&email, "an-administrator-passphrase", &provisioned.secret)
+        .await;
+
+    // The payload is the middle segment, unsigned here: the signature is not what this
+    // test is about, and verifying it would need the key set the service publishes.
+    let payload = session.token.split('.').nth(1).expect("three segments");
+    let claims: serde_json::Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).expect("base64url"))
+            .expect("json claims");
+    let scopes: Vec<&str> = claims["scp"]
+        .as_array()
+        .expect("scp")
+        .iter()
+        .map(|scope| scope.as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        scopes,
+        vec!["geodata.review"],
+        "the token must carry what the grant confers and nothing more: {claims}"
+    );
+}
+
 #[tokio::test]
 async fn the_role_catalogue_is_seeded_in_every_environment() {
     let Some(harness) = Harness::new().await else {

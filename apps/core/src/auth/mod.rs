@@ -1063,15 +1063,22 @@ impl Auth<'_> {
         Ok(exists)
     }
 
-    /// The account's effective scopes: the union of its open roles' scopes.
+    /// The account's effective scopes: the union of what its open grants confer.
+    ///
+    /// The scopes in an access token are a *snapshot* of this, which is why a role change
+    /// also revokes sessions (`publish_role_change`) — and why the narrowing predicate is
+    /// shared with `Authority::scopes` rather than written again here. A grant narrowed to
+    /// `geodata.review` must not mint a token carrying `programmes.manage`.
     async fn scopes_for(&self, account_id: Uuid) -> Result<Vec<String>, AuthError> {
-        let scopes = sqlx::query_scalar::<_, Vec<String>>(
-            "SELECT COALESCE(array_agg(DISTINCT scope), '{}')
+        let scopes = sqlx::query_scalar::<_, Vec<String>>(&format!(
+            "SELECT COALESCE(array_agg(DISTINCT scope), '{{}}')
                FROM account_role r
                JOIN role_definition d ON d.role_code = r.role_code
                CROSS JOIN LATERAL unnest(d.scopes) AS scope
-              WHERE r.account_id = $1 AND r.valid_to IS NULL",
-        )
+              WHERE r.account_id = $1 AND r.valid_to IS NULL
+                AND {predicate}",
+            predicate = crate::authority::conferred_scope_predicate(),
+        ))
         .bind(account_id)
         .fetch_one(self.pool)
         .await?;

@@ -90,7 +90,7 @@ async fn grant_role(
             account_id,
             &body.role_code,
             body.programme_id,
-            body.jurisdiction_code.as_deref(),
+            body.scopes.as_deref(),
         )
         .await
     {
@@ -362,13 +362,14 @@ fn authority_problem(error: AuthorityError) -> Problem {
 
 // ── bodies ────────────────────────────────────────────────────────────────────
 
-/// `{"roleCode": "...", "programmeId": null, "jurisdictionCode": null}`
+/// `{"roleCode": "...", "programmeId": null, "scopes": null}`
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GrantRequest {
     role_code: String,
     programme_id: Option<Uuid>,
-    jurisdiction_code: Option<String>,
+    /// The narrowing. Absent or empty means the role's scopes in full.
+    scopes: Option<Vec<String>>,
 }
 
 /// `{"accountId": "...", "scope": "...", "programmeId": null, "sessionId": null}`

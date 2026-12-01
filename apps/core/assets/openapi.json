@@ -4200,10 +4200,20 @@
                   "roles": [
                     {
                       "id": "4b8e2d51-9c7a-4f36-b1e0-6a3d8c5f2b97",
-                      "roleCode": "programme_reviewer",
-                      "programmeId": "7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42",
-                      "jurisdictionCode": "ES-AN",
+                      "roleCode": "support",
+                      "programmeId": null,
+                      "scopes": [],
                       "grantedAt": "2026-11-27T12:40:00Z",
+                      "validTo": null
+                    },
+                    {
+                      "id": "9c1e7a05-2b6d-4f83-9e14-3b6a4f28c051",
+                      "roleCode": "programme_admin",
+                      "programmeId": "7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42",
+                      "scopes": [
+                        "geodata.review"
+                      ],
+                      "grantedAt": "2026-11-27T13:02:00Z",
                       "validTo": null
                     }
                   ]
@@ -4227,7 +4237,7 @@
       "post": {
         "operationId": "core.adminIdentity.grantRole",
         "summary": "Grant a role to an administrator",
-        "description": "Two rules make this safe, and both are checked at write time rather than\nrelied on from the UI:\n\n1. **The grant must be a subset of the actor's own scopes.** A holder of\n   `identity.admins.manage` who can grant `identity.admins.manage` to\n   anyone else has root, whatever the scope is called.\n2. **Re-authentication within five minutes** is required, so a stolen\n   session cannot be used to mint an accomplice.\n\nPublishing `core.role.changed.v1` invalidates cached scopes for the\naffected sessions.\n",
+        "description": "Three rules make this safe, and all are checked at write time rather than\nrelied on from the UI:\n\n1. **The grant must be a subset of the actor's own scopes.** A holder of\n   `identity.admins.manage` who can grant `identity.admins.manage` to\n   anyone else has root, whatever the scope is called.\n2. **Re-authentication within five minutes** is required, so a stolen\n   session cannot be used to mint an accomplice.\n3. **A narrowing can only shrink.** `scopes` must name scopes the role\n   already carries, so a grant cannot be used to confer a permission the\n   role does not have. The narrowing is then enforced everywhere an\n   account's scopes are read — the decision endpoint and the scopes an\n   access token is minted with.\n\nPublishing `core.role.changed.v1` invalidates cached scopes for the\naffected sessions.\n",
         "tags": [
           "admin-identity"
         ],
@@ -4261,9 +4271,11 @@
                 "$ref": "#/components/schemas/RoleGrantRequest"
               },
               "example": {
-                "roleCode": "programme_reviewer",
+                "roleCode": "programme_admin",
                 "programmeId": "7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42",
-                "jurisdictionCode": "ES-AN"
+                "scopes": [
+                  "geodata.review"
+                ]
               }
             }
           }
@@ -4278,9 +4290,11 @@
                 },
                 "example": {
                   "id": "4b8e2d51-9c7a-4f36-b1e0-6a3d8c5f2b97",
-                  "roleCode": "programme_reviewer",
+                  "roleCode": "programme_admin",
                   "programmeId": "7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42",
-                  "jurisdictionCode": "ES-AN",
+                  "scopes": [
+                    "geodata.review"
+                  ],
                   "grantedAt": "2026-11-27T12:40:00Z",
                   "validTo": null
                 }
@@ -8032,11 +8046,12 @@
             ],
             "format": "uuid"
           },
-          "jurisdictionCode": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "scopes": {
+            "type": "array",
+            "description": "The narrowing this grant carries. Empty means the role's scopes in full, which is what almost every grant is. A non-empty list names only scopes the role itself carries, so it can shrink a grant and never add to it.",
+            "items": {
+              "type": "string"
+            }
           },
           "grantedAt": {
             "type": "string",
@@ -8065,8 +8080,12 @@
             "type": "string",
             "format": "uuid"
           },
-          "jurisdictionCode": {
-            "type": "string"
+          "scopes": {
+            "type": "array",
+            "description": "Optional narrowing: grant this role with only some of the scopes it carries. Each must be one the role already holds — a grant cannot invent a scope — and each must also be one the actor holds, or the grant is refused. Omit it for the role in full. To change a narrowing, revoke and grant again: the grant is identified by (account, role, programme), so a narrowed and a full grant of the same role for the same programme cannot both be open.",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

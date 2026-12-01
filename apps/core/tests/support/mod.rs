@@ -384,15 +384,32 @@ impl Harness {
         role_code: &str,
         programme_id: Option<Uuid>,
     ) -> Uuid {
+        self.grant_directly_narrowed(account_id, role_code, programme_id, &[])
+            .await
+    }
+
+    /// A grant with a narrowing, for tests that exercise `account_role.scopes`.
+    ///
+    /// A separate method rather than an extra argument on every caller: the unnarrowed
+    /// grant is the normal one, and `&[]` at forty call sites would be noise that hides
+    /// the two places where narrowing is the point.
+    pub async fn grant_directly_narrowed(
+        &self,
+        account_id: Uuid,
+        role_code: &str,
+        programme_id: Option<Uuid>,
+        narrowing: &[String],
+    ) -> Uuid {
         let id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO account_role (id, account_id, role_code, programme_id, scopes)
-             VALUES ($1, $2, $3, $4, '{}'::jsonb)",
+             VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(id)
         .bind(account_id)
         .bind(role_code)
         .bind(programme_id)
+        .bind(narrowing)
         .execute(&self.pool)
         .await
         .expect("granting a role directly");

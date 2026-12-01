@@ -164,9 +164,9 @@ Here, **one service owns one database, and nothing else may connect to it.**
 
 Identity and Programmes live together because they are one bounded context:
 programme configuration *is* authorization input. An `account_role` is scoped to
-a programme; an `approver_scope` is scoped to a programme and entity type. Split
-across two services on one database, every role check becomes a cross-service
-call that cannot be transactional. Merged into `core`, the check is a join.
+a programme and can be narrowed to a subset of its role's scopes. Split across two
+services on one database, every role check becomes a cross-service call that cannot
+be transactional. Merged into `core`, the check is a join.
 
 Cross-database links are opaque identifiers — `entity_id`, `programme_id`,
 `account_id` — with no foreign keys and no distributed transactions. Ordering

@@ -115,8 +115,9 @@ This is the only database the gateway may ask `core` about.
 | `callsign_evidence` | `id`, `callsign_id`, `evidence_type`, `source`, `checksum`, `metadata jsonb`, `status`, `decided_by`, `decided_at` | `status ∈ (pending, accepted, rejected)`. Evidence moves with the callsign decision: a verification that left a document `pending` would leave the next reviewer unsure whether it was looked at. |
 | `account_primary_callsign` | `account_id` PK, `callsign_id` UNIQUE | One primary per account; a callsign can be primary for at most one account. |
 | `role_definition` | `role_code` PK, `display_name`, `scopes text[]`, `is_system` | Catalogue of roles. |
-| `account_role` | `id`, `account_id` FK, `role_code` FK, `programme_id` FK, `jurisdiction_code`, `entity_type_code`, `scopes jsonb`, `valid_to` | Scoped grant. Partial index on open roles. |
-| `approver_scope` | `id`, `programme_id`, `entity_type_code`, `account_id` | Who may approve geodata in a scope. |
+| `account_role` | `id`, `account_id` FK, `role_code` FK, `programme_id` FK, `scopes text[]`, `valid_to` | Scoped grant. `scopes` **narrows**: empty means the role's scopes in full, and a non-empty list can only name scopes the role already carries, so it shrinks a grant and never invents a permission (ADR-0024). Partial index on open roles. |
+
+`approver_scope` was removed: a per-(programme, entity type) list of who may approve, with no reader and no writer. The narrowing it was reaching for is `account_role.scopes` (ADR-0024).
 
 ### Programmes
 
@@ -128,7 +129,7 @@ This is the only database the gateway may ask `core` about.
 | `programme_content` | `id`, `programme_id`, `kind`, `locale`, `body_markdown`, `status`, `published_at` | One live document per `(kind, locale)` — publishing supersedes the previous one rather than unpublishing it. |
 | `programme_policy_version` | `id`, `programme_id`, `version`, `rules jsonb`, `published_at` | **Immutable, enforced by a trigger** (`programme_policy_version_no_update` raises on `UPDATE` and `DELETE`). An award cites the rules it was evaluated under; superseding is a new version, and there is no other way. |
 | `programme_policy_draft` | `id`, `programme_id`, `version`, `rules jsonb`, `status`, `reviewer_id`, `decided_at`, `published_at` | `rules` is a **composition**: `{"items": [{"rule": "activation.minimum_qsos", "params": {"count": 10}}, …]}`, where every id is from the catalogue at `GET /v1/admin/programme-rules`. Validated on create, correction, submission and publication (ADR-0014); a draft that predates the catalogue keeps its old shape and is refused when submitted. | `status ∈ (draft, in_review, approved, rejected)`. `published_at` is set once; publishing the same draft twice is refused. The version number is taken at publication, not at creation: two drafts prepared against one published version both say "next", and only one gets to be. |
-| `jurisdiction` | `id`, `code`, `name`, `parent_id` | Administrative geography used for role scoping — **not** the spatial catalogue. |
+| `jurisdiction` | `id`, `code`, `name`, `parent_id` | Administrative geography reference data — **not** the spatial catalogue, and not a scope control: `account_role.jurisdiction_code` was removed in ADR-0024. The table is empty and unread; it stays because regional review is a designed successor whose first requirement is a code to name, and an empty reference table costs nothing to carry. |
 
 ### Notifications — one ledger
 

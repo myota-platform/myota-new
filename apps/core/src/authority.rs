@@ -51,6 +51,21 @@ pub const SCOPE_ADMINS_MANAGE: &str = "identity.admins.manage";
 /// The scope that permits managing participant accounts.
 pub const SCOPE_PARTICIPANTS_MANAGE: &str = "identity.participants.manage";
 
+/// The predicate that decides which of a role's scopes a grant actually confers.
+///
+/// `r` is `account_role` and `scope` is one element of `role_definition.scopes`; both
+/// names are fixed by this string, so every query that computes effective scopes must
+/// use those aliases. It lives here, once, because two queries compute scopes — this
+/// module's `Authority::scopes` and the token minting in `auth::scopes_for` — and a
+/// narrowing honoured in one and not the other is a grant that reads as narrow and mints
+/// a token that is wide (ADR-0024).
+const CONFERRED_SCOPE_PREDICATE: &str = "(cardinality(r.scopes) = 0 OR scope = ANY (r.scopes))";
+
+/// The same predicate, for the query in `auth` that mints an access token's scopes.
+pub fn conferred_scope_predicate() -> &'static str {
+    CONFERRED_SCOPE_PREDICATE
+}
+
 /// One open grant.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,8 +76,12 @@ pub struct Grant {
     pub role_code: String,
     /// `None` when the grant is not scoped to a programme.
     pub programme_id: Option<Uuid>,
-    /// Optional jurisdiction narrowing, for a review role that covers one region.
-    pub jurisdiction_code: Option<String>,
+    /// The narrowing, if this grant confers fewer scopes than its role carries.
+    ///
+    /// Empty means "no narrowing": the role's own scopes apply in full. A non-empty list
+    /// can only name scopes the role already carries, so it shrinks a grant and never
+    /// invents a permission (ADR-0024).
+    pub scopes: Vec<String>,
     /// When it was granted.
     pub granted_at: DateTime<Utc>,
     /// When it stops applying; `None` while open.
@@ -180,12 +199,12 @@ impl Authority<'_> {
                 Uuid,
                 String,
                 Option<Uuid>,
-                Option<String>,
+                Vec<String>,
                 DateTime<Utc>,
                 Option<DateTime<Utc>>,
             ),
         >(
-            "SELECT id, role_code, programme_id, jurisdiction_code, created_at, valid_to
+            "SELECT id, role_code, programme_id, scopes, created_at, valid_to
                FROM account_role
               WHERE account_id = $1 AND valid_to IS NULL
               ORDER BY created_at",
@@ -195,26 +214,32 @@ impl Authority<'_> {
         .await?
         .into_iter()
         .map(
-            |(id, role_code, programme_id, jurisdiction_code, granted_at, valid_to)| Grant {
+            |(id, role_code, programme_id, scopes, granted_at, valid_to)| Grant {
                 id,
                 role_code,
                 programme_id,
-                jurisdiction_code,
+                scopes,
                 granted_at,
                 valid_to,
             },
         )
         .collect();
 
-        let scopes = sqlx::query_scalar::<_, Vec<String>>(
-            "SELECT COALESCE(array_agg(DISTINCT scope ORDER BY scope), '{}')
+        // A grant's effective scopes are its role's, narrowed by the grant's own list when
+        // it has one; the account's are the union across open grants. `cardinality = 0` is
+        // "no narrowing", which is the common case and what the column's default produces —
+        // reading it as "no scopes" would empty every grant in the database.
+        let scopes = sqlx::query_scalar::<_, Vec<String>>(&format!(
+            "SELECT COALESCE(array_agg(DISTINCT scope ORDER BY scope), '{{}}')
                FROM account_role r
                JOIN role_definition d ON d.role_code = r.role_code
                CROSS JOIN LATERAL unnest(d.scopes) AS scope
               WHERE r.account_id = $1
                 AND r.valid_to IS NULL
-                AND ($2::uuid IS NULL OR r.programme_id IS NULL OR r.programme_id = $2)",
-        )
+                AND ($2::uuid IS NULL OR r.programme_id IS NULL OR r.programme_id = $2)
+                AND {predicate}",
+            predicate = CONFERRED_SCOPE_PREDICATE,
+        ))
         .bind(account_id)
         .bind(programme_id)
         .fetch_one(self.pool)
@@ -321,13 +346,18 @@ impl Authority<'_> {
     /// is here anyway: the guard says "you may manage administrators", and this says
     /// "you may confer *these* scopes", which is the rule that stops the manage scope
     /// from being root.
+    ///
+    /// `narrowing` is optional and can only ever shrink the conferral: each scope named
+    /// must already be one the role carries, so a grant cannot be used to invent a scope
+    /// (ADR-0024). An empty list means the role's scopes in full, which is what every
+    /// grant was before the column meant anything.
     pub async fn grant(
         &self,
         actor: &Principal,
         account_id: Uuid,
         role_code: &str,
         programme_id: Option<Uuid>,
-        jurisdiction_code: Option<&str>,
+        narrowing: Option<&[String]>,
     ) -> Result<Grant, AuthorityError> {
         let role_code = role_code.trim();
         if role_code.is_empty() {
@@ -342,10 +372,32 @@ impl Authority<'_> {
         .await?
         .ok_or_else(|| AuthorityError::RoleUnknown(role_code.to_string()))?;
 
+        // The narrowing is validated against the role, not against the actor: a scope the
+        // role does not carry would be a permission this grant invents, and a grant is not
+        // where permissions come from.
+        let narrowing: Vec<String> = narrowing.unwrap_or(&[]).to_vec();
+        let invented: Vec<String> = narrowing
+            .iter()
+            .filter(|scope| !role_scopes.iter().any(|carried| carried == *scope))
+            .cloned()
+            .collect();
+        if !invented.is_empty() {
+            return Err(AuthorityError::Validation(format!(
+                "{role_code} does not carry {invented:?}; a grant narrows a role and cannot add to it."
+            )));
+        }
+
+        // What this grant will actually confer.
+        let conferred: Vec<String> = if narrowing.is_empty() {
+            role_scopes.clone()
+        } else {
+            narrowing.clone()
+        };
+
         // The actor's authority *for the programme being granted*. A reviewer scoped to
         // one programme cannot use that grant to place the same scope on another.
         let actor_scopes = self.scopes(actor.account_id, programme_id).await?.scopes;
-        let missing: Vec<String> = role_scopes
+        let missing: Vec<String> = conferred
             .iter()
             .filter(|scope| !actor_scopes.iter().any(|held| held == *scope))
             .cloned()
@@ -387,15 +439,15 @@ impl Authority<'_> {
         let mut transaction = self.pool.begin().await?;
 
         let granted_at: DateTime<Utc> = sqlx::query_scalar(
-            "INSERT INTO account_role (id, account_id, role_code, programme_id, jurisdiction_code, scopes)
-             VALUES ($1, $2, $3, $4, $5, '{}'::jsonb)
+            "INSERT INTO account_role (id, account_id, role_code, programme_id, scopes)
+             VALUES ($1, $2, $3, $4, $5)
          RETURNING created_at",
         )
         .bind(grant_id)
         .bind(account_id)
         .bind(role_code)
         .bind(programme_id)
-        .bind(jurisdiction_code)
+        .bind(&narrowing)
         .fetch_one(&mut *transaction)
         .await?;
 
@@ -418,7 +470,7 @@ impl Authority<'_> {
                 "actorId": actor.account_id,
                 "roleCode": role_code,
                 "programmeId": programme_id,
-                "jurisdictionCode": jurisdiction_code,
+                "narrowedTo": narrowing,
                 "grantId": grant_id,
             }),
         )
@@ -428,7 +480,7 @@ impl Authority<'_> {
             id: grant_id,
             role_code: role_code.to_string(),
             programme_id,
-            jurisdiction_code: jurisdiction_code.map(str::to_string),
+            scopes: narrowing,
             granted_at,
             valid_to: None,
         })
@@ -522,16 +574,24 @@ impl Authority<'_> {
     /// The authoritative form of "does the actor have the scope this route needs". The
     /// token's `scp` claim is deliberately not used: it is a snapshot, and a revoked
     /// role would keep working until the token expired.
+    ///
+    /// The narrowing predicate is applied here too. This method is the third place that
+    /// answers "what does this grant confer", and the first version of ADR-0024's change
+    /// missed it — a narrowed grant passed every route guard while failing every decision,
+    /// which is the failure mode a shared predicate exists to prevent.
     pub async fn holds(&self, account_id: Uuid, scope: &str) -> Result<bool, AuthorityError> {
-        let held = sqlx::query_scalar::<_, bool>(
+        let held = sqlx::query_scalar::<_, bool>(&format!(
             "SELECT EXISTS (
                  SELECT 1
                    FROM account_role r
                    JOIN role_definition d ON d.role_code = r.role_code
+                   CROSS JOIN LATERAL unnest(d.scopes) AS scope
                   WHERE r.account_id = $1
                     AND r.valid_to IS NULL
-                    AND $2 = ANY (d.scopes))",
-        )
+                    AND scope = $2
+                    AND {predicate})",
+            predicate = CONFERRED_SCOPE_PREDICATE,
+        ))
         .bind(account_id)
         .bind(scope)
         .fetch_one(self.pool)
@@ -651,7 +711,7 @@ mod tests {
             id: Uuid::nil(),
             role_code: "programme_reviewer".into(),
             programme_id: None,
-            jurisdiction_code: None,
+            scopes: vec![],
             granted_at: Utc::now(),
             valid_to: None,
         };

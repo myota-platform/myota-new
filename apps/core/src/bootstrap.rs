@@ -212,7 +212,7 @@ pub async fn provision_admin(
     if !already_granted {
         sqlx::query(
             "INSERT INTO account_role (id, account_id, role_code, scopes)
-             VALUES ($1, $2, $3, '{}'::jsonb)",
+             VALUES ($1, $2, $3, '{}')",
         )
         .bind(Uuid::new_v4())
         .bind(account_id)

@@ -318,7 +318,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             gateway -> core "Records fresh_until on the session"
             adminWeb -> gateway "POST /v1/admin/identity/admins/{id}/roles"
             gateway -> core "Forwards with the administrator session"
-            core -> coreDb "Checks scopes ⊆ actor_scopes, writes account_role and the outbox event"
+            core -> coreDb "Checks the conferred scopes ⊆ actor_scopes, writes account_role (with its narrowing) and the outbox event"
             geodata -> core "Pulls the role-changed event on its next cycle"
             geodata -> core "Asks again; the cached decision is no longer used"
         }
