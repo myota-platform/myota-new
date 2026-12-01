@@ -41,6 +41,12 @@ pub enum ProblemType {
     NotFound,
     /// The operation conflicts with the current state.
     Conflict,
+    /// A verification was asked for a callsign whose evidence was never uploaded.
+    ///
+    /// Its own type because the repair is specific: the participant uploads the scan, or the
+    /// reviewer states why they are verifying without one. `conflict` would send both of them
+    /// looking at the wrong thing.
+    EvidenceMissing,
     /// A challenge or enrolment that has expired.
     Gone,
     /// Too many attempts.
@@ -71,6 +77,7 @@ impl ProblemType {
             Self::ReauthRequired => "about:blank#reauth-required",
             Self::NotFound => "about:blank#not-found",
             Self::Conflict => "about:blank#conflict",
+            Self::EvidenceMissing => "about:blank#evidence-missing",
             // The contract's 410 example carries `about:blank#not-found`. Repeated
             // here rather than invented, so a client that switches on `type` does
             // not meet a value the document never mentions.
@@ -93,6 +100,9 @@ impl ProblemType {
             }
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict => StatusCode::CONFLICT,
+            // 409 rather than 422: the request is well formed and the state is what stops
+            // it. The repair is either "upload the scan" or "verify with a stated override".
+            Self::EvidenceMissing => StatusCode::CONFLICT,
             Self::Gone => StatusCode::GONE,
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::EmailUnverified => StatusCode::FORBIDDEN,
@@ -115,6 +125,7 @@ impl ProblemType {
             Self::ReauthRequired => "Re-authentication required",
             Self::NotFound => "Not found",
             Self::Conflict => "Conflict",
+            Self::EvidenceMissing => "No uploaded evidence",
             Self::Gone => "Challenge expired",
             Self::RateLimited => "Too many requests",
             Self::EmailUnverified => "The address has not been confirmed",

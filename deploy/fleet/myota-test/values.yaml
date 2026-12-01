@@ -49,6 +49,12 @@ services:
       # The pooler, never `myota-core-postgres`: the NetworkPolicy is what enforces it
       # and the audit trail is what proves it.
       host: myota-core-pgbouncer
+    # Callsign evidence lives in the `records` bucket, beside the certificates. Same
+    # storage, same credential Secret, different bucket from `geodata`'s imports.
+    storage:
+      endpoint: http://silo.silo.svc.cluster.local:9000
+      signingEndpoint: https://silo-api.spainip.es
+      bucketRecords: myota-test-records
   geodata:
     enabled: true
     database:

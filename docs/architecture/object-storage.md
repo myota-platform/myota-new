@@ -109,7 +109,7 @@ mistake that matters here is writing test data into the production bucket.
 | `imports` | `logs/<logImportId>/log` | activity | an ADIF or CSV log file | 32 MiB | 30 days |
 | `content` | `entities/<entityId>/<attachmentId>` | geodata | a photo, map or document attached to an entity | 8 MiB | as long as the entity exists |
 | `records` | `certificates/<issuanceId>` | activity | an issued award certificate (PDF) | small | permanent |
-| `records` | `evidence/<accountId>/<callsignId>` | core | a licence scan proving a callsign | 8 MiB | until the callsign or account is erased |
+| `records` | `evidence/<accountId>/<callsignId>/<evidenceId>` | core | a licence scan proving a callsign | 8 MiB | until the callsign or account is erased |
 
 ```mermaid
 flowchart LR
@@ -210,7 +210,7 @@ imports/<uploadId>/source
 logs/<logImportId>/log
 entities/<entityId>/<attachmentId>
 certificates/<issuanceId>
-evidence/<accountId>/<callsignId>
+evidence/<accountId>/<callsignId>/<evidenceId>
 ```
 
 Why: a caller-supplied filename in a key brings path traversal, unicode
@@ -222,6 +222,16 @@ The media type lives in the database (`entity_attachment.media_type`) and is app
 on read with a presigned `response-content-type` and `response-content-disposition`,
 so `photo.jpg` is not needed in the key to be served as a JPEG.
 
+**Evidence is the exception that proves the rule, and was X23.** Callsign evidence used to
+take its key from the client — `evidenceObjectKey` was stored verbatim — so a participant
+could name an object they did not own, or one that did not exist, and a reviewer saw a
+filename. The flow is now three steps: a declaration mints the key from identifiers `core`
+owns (`evidence/<accountId>/<callsignId>/<evidenceId>`), a presigned `PUT` uploads to it, and
+completion asks storage what arrived (`HEAD` for size and media type) before writing
+`source`. An object that is not what was declared is deleted and refused. A verification
+without a completed upload is refused with `about:blank#evidence-missing`, unless the
+reviewer states `allowWithoutEvidence`, which writes its own audit event.
+
 ## The transfer-sized limits, and where they are enforced
 
 | Limit | Value | Enforced at |
@@ -229,6 +239,7 @@ so `photo.jpg` is not needed in the key to be served as a JPEG.
 | Import source | 1 GiB | `upload_session` creation |
 | Log file | 32 MiB | `log_import` creation |
 | Attachment | 8 MiB | attachment creation |
+| Callsign evidence | 8 MiB | evidence declaration, then again at completion against what storage reports |
 | Part size | 8–64 MiB | presigned part request |
 | Upload session lifetime | 24 h | `upload_session.expires_at` + sweeper |
 

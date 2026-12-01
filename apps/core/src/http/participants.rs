@@ -209,6 +209,10 @@ struct ListQuery {
 #[serde(rename_all = "camelCase")]
 struct CallsignDecision {
     reason: String,
+    /// Verify despite there being no completed evidence. Recorded as its own audit event,
+    /// because a check that can be skipped silently is not a check.
+    #[serde(default)]
+    allow_without_evidence: bool,
     valid_to: Option<chrono::NaiveDate>,
 }
 
@@ -509,6 +513,29 @@ async fn decide(
         };
     }
 
+    // **A verification needs something to have verified.** A row whose `source` is null is a
+    // declaration without an upload — the state X23 was filed about — and one whose source is
+    // set is an object this service confirmed. Without one there is nothing to look at, so the
+    // answer is a refusal naming the repair rather than a `VERIFIED` that records a claim
+    // nobody checked. `allowWithoutEvidence` exists for the reviewer holding a licence in
+    // another system: it is recorded, not silent.
+    let completed_evidence: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM callsign_evidence WHERE callsign_id = $1 AND source IS NOT NULL",
+    )
+    .bind(callsign_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(internal)?;
+    if decision == Decision::Verify && completed_evidence == 0 && !body.allow_without_evidence {
+        return Err(Problem::new(
+            ProblemType::EvidenceMissing,
+            "This callsign has no uploaded evidence, so there is nothing to verify. Ask the \
+             participant to upload a licence or listing through the participant app — or, if \
+             you have seen the proof elsewhere, verify with `allowWithoutEvidence: true` and \
+             say where in the reason.",
+        ));
+    }
+
     let (new_status, evidence_status) = match decision {
         Decision::Verify => ("VERIFIED", "accepted"),
         Decision::Reject => ("UNVERIFIED", "rejected"),
@@ -554,6 +581,7 @@ async fn decide(
     transaction.commit().await.map_err(internal)?;
 
     let event_type = match decision {
+        Decision::Verify if completed_evidence == 0 => event::CALLSIGN_VERIFIED_WITHOUT_EVIDENCE,
         Decision::Verify => event::CALLSIGN_VERIFIED,
         Decision::Reject => event::CALLSIGN_REJECTED,
     };
@@ -568,6 +596,7 @@ async fn decide(
             "reason": reason,
             "validTo": body.valid_to,
             "previousStatus": current_status,
+            "hadEvidence": completed_evidence > 0,
         }),
     )
     .await;

@@ -1101,9 +1101,18 @@ access to it.
   code rule, not a policy one: build `object_key` from ids, in the owning service.
 - **Object keys are ids, never user input.** `imports/<uploadId>/source`,
   `entities/<entityId>/<attachmentId>`, `certificates/<issuanceId>`,
-  `evidence/<accountId>/<callsignId>`. The original filename and the media type live
-  in the database. A user-supplied key brings traversal, unicode normalisation
+  `evidence/<accountId>/<callsignId>/<evidenceId>`. The original filename and the media type
+  live in the database. A user-supplied key brings traversal, unicode normalisation
   differences and personal data into a proxy log.
+- **An upload is declared, uploaded, then completed — and completed means checked.** The
+  declaration mints the key and a presigned `PUT`; completion asks storage what arrived
+  (`HEAD` for size and media type) and refuses, deleting the object, when it is not what was
+  declared. `callsign_evidence.source` is written only by completion, so a row without one is
+  a declaration and never counts as evidence. **Never accept an object key from a client** —
+  X23 was exactly that, and it let a callsign be verified against a filename. A verification
+  with no completed evidence is refused with `about:blank#evidence-missing` unless the
+  reviewer states `allowWithoutEvidence`, which writes
+  `identity.callsign_verified_without_evidence`.
 - **Two endpoints, and they are not interchangeable.** `S3_ENDPOINT` is the
   in-cluster ClusterIP, for streaming bytes. `S3_SIGNING_ENDPOINT` is the public
   hostname, and it is the only one that can presign: a signature covers its `Host`,

@@ -1609,6 +1609,176 @@
         }
       }
     },
+    "/v1/me/callsigns/{callsignId}/evidence": {
+      "post": {
+        "operationId": "core.me.declareEvidenceUpload",
+        "summary": "Declare an evidence upload and get a presigned URL",
+        "description": "The first of two steps. This mints the object key from identifiers the service owns\n(`evidence/<accountId>/<callsignId>/<evidenceId>`) and returns a presigned `PUT` for\nit, so a participant never names an object and cannot reach one they were not given.\n\nThe bytes go from the browser to storage; nothing passes through this service. The\nmedia type and the size are declared here and **checked at completion against what\nstorage reports**, so the declaration is a promise with an auditor rather than a\nclaim nobody reads.\n\nEvidence on a `VERIFIED` or `RETIRED` callsign is refused: a verified claim has\nnothing left to prove, and a retired one is history.\n",
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "participantBearer": []
+          },
+          {
+            "participantSession": []
+          }
+        ],
+        "x-idempotency": "not-applicable",
+        "x-idempotency-reason": "Every call mints a new evidence row and a new key. Repeating it is a second declaration, which is what a participant retrying a failed upload wants.",
+        "parameters": [
+          {
+            "name": "callsignId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceUploadRequest"
+              },
+              "example": {
+                "evidenceType": "licence",
+                "contentType": "image/jpeg",
+                "bytes": 1843200
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The upload ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceUploadTicket"
+                },
+                "example": {
+                  "evidenceId": "0d5e7f21-8c3a-4b6e-9f14-2a7c5d8b3e60",
+                  "uploadUrl": "https://silo-api.spainip.es/myota-test-records/evidence/0f7d…/…/…?X-Amz-Signature=…",
+                  "expiresAt": "2026-12-01T12:15:00Z",
+                  "contentType": "image/jpeg"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The media type is not one evidence may be, or the declared size is outside 1 byte – 8 MiB. The refusal names the limit, because a participant who has to resize a photo needs to know what to resize it to.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProblemNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProblemConflict"
+          }
+        }
+      }
+    },
+    "/v1/me/callsigns/{callsignId}/evidence/{evidenceId}/complete": {
+      "post": {
+        "operationId": "core.me.completeEvidenceUpload",
+        "summary": "Confirm an evidence upload landed",
+        "description": "Asks storage what actually arrived — `HEAD` for the size and media type — and\ncompares it with the declaration. A mismatch deletes the object and refuses: an\nobject that is not what was promised never becomes evidence.\n\nCompletion is what sets `source` on the row. A row without one is a declaration,\nnot evidence, and the verification endpoint treats it as none.\n",
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "participantBearer": []
+          },
+          {
+            "participantSession": []
+          }
+        ],
+        "x-idempotency": "not-applicable",
+        "x-idempotency-reason": "Completing an already-complete upload is refused rather than repeated: the row has one `source`, and a second completion would be a second verification of the same object.",
+        "parameters": [
+          {
+            "name": "callsignId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "evidenceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The evidence, complete.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evidence"
+                },
+                "example": {
+                  "id": "0d5e7f21-8c3a-4b6e-9f14-2a7c5d8b3e60",
+                  "evidenceType": "licence",
+                  "status": "pending",
+                  "contentType": "image/jpeg",
+                  "bytes": 1843200,
+                  "uploaded": true,
+                  "uploadedAt": "2026-12-01T12:02:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "What landed is not what was declared — a different size or media type — and the object has been deleted. Type `about:blank#validation-failed` with the two values in `detail`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProblemNotFound"
+          },
+          "409": {
+            "description": "No object was uploaded to that URL, or the upload is already complete. Nothing in storage means the participant sent the declaration and not the bytes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/callsigns/primary": {
       "put": {
         "operationId": "core.me.setPrimaryCallsign",
@@ -5211,6 +5381,84 @@
           },
           "404": {
             "$ref": "#/components/responses/ProblemNotFound"
+          }
+        }
+      }
+    },
+    "/v1/admin/identity/participants/{accountId}/evidence/{evidenceId}": {
+      "get": {
+        "operationId": "core.adminIdentity.readEvidence",
+        "summary": "Open a participant's evidence",
+        "description": "Returns a presigned `GET`, valid for five minutes, for the object a participant\nuploaded as proof of a callsign. This is the read that makes a verification mean\nsomething: a reviewer looks at the licence scan instead of at a filename.\n\n**Every read is a `security_event`** (`identity.evidence_viewed`) carrying the\nadministrator, the account and the evidence. A licence scan is personal data, and\n\"who looked at it\" is a question an audit has to be able to answer.\n\nFive minutes rather than an upload's fifteen because the two capabilities differ: an\nupload URL is handed to the person uploading, and this is a short-lived permission to\nread somebody else's document.\n",
+        "tags": [
+          "admin-identity"
+        ],
+        "security": [
+          {
+            "adminBearer": []
+          },
+          {
+            "adminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "evidenceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A short-lived link to the object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceLink"
+                },
+                "example": {
+                  "evidenceId": "0d5e7f21-8c3a-4b6e-9f14-2a7c5d8b3e60",
+                  "evidenceType": "licence",
+                  "status": "pending",
+                  "contentType": "image/jpeg",
+                  "bytes": 1843200,
+                  "url": "https://silo-api.spainip.es/myota-test-records/evidence/…?X-Amz-Signature=…",
+                  "expiresInSeconds": 300
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ProblemUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ProblemForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProblemNotFound"
+          },
+          "409": {
+            "description": "The evidence was declared and never uploaded, so there is nothing to open. A reviewer seeing this knows the participant stopped halfway.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -12817,17 +13065,79 @@
           }
         }
       },
-      "CallsignCreate": {
+      "EvidenceUploadRequest": {
         "type": "object",
         "required": [
-          "value",
-          "evidenceType"
+          "evidenceType",
+          "contentType",
+          "bytes"
         ],
         "properties": {
-          "value": {
+          "evidenceType": {
             "type": "string",
-            "minLength": 3,
-            "maxLength": 10
+            "enum": [
+              "licence",
+              "official_listing",
+              "other"
+            ]
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "application/pdf"
+            ],
+            "description": "The media type the upload will send. Checked again at completion against what storage reports, because the declaration is the client's and the answer is the server's."
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8388608,
+            "description": "How many bytes will be sent. `object-storage.md` and the API agree on 8 MiB."
+          }
+        }
+      },
+      "EvidenceUploadTicket": {
+        "type": "object",
+        "required": [
+          "evidenceId",
+          "uploadUrl",
+          "expiresAt",
+          "contentType"
+        ],
+        "properties": {
+          "evidenceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "uploadUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "A presigned `PUT` for one key, one method and one expiry. Editing the path invalidates the signature."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "contentType": {
+            "type": "string",
+            "description": "What the `PUT` should send, so the client cannot guess wrong."
+          }
+        }
+      },
+      "Evidence": {
+        "type": "object",
+        "required": [
+          "id",
+          "evidenceType",
+          "status",
+          "uploaded"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
           },
           "evidenceType": {
             "type": "string",
@@ -12837,9 +13147,87 @@
               "other"
             ]
           },
-          "evidenceObjectKey": {
+          "status": {
             "type": "string",
-            "description": "Key of a file already uploaded to object storage. Bytes never pass through this API: uploads are presigned, so a 20 MiB scan does not become an API request that has to be buffered."
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected"
+            ]
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "description": "What storage reported, or null until the upload completes."
+          },
+          "uploaded": {
+            "type": "boolean",
+            "description": "Whether an object exists and matched the declaration. A `false` here means the row is a claim; a reviewer cannot verify on it."
+          },
+          "uploadedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "EvidenceLink": {
+        "type": "object",
+        "required": [
+          "evidenceId",
+          "evidenceType",
+          "status",
+          "url",
+          "expiresInSeconds"
+        ],
+        "properties": {
+          "evidenceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "evidenceType": {
+            "type": "string",
+            "enum": [
+              "licence",
+              "official_listing",
+              "other"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected"
+            ]
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expiresInSeconds": {
+            "type": "integer"
+          }
+        }
+      },
+      "CallsignCreate": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "description": "A claim, and only a claim. The evidence is a separate act: declare it with `POST /v1/me/callsigns/{callsignId}/evidence`, upload the bytes to the presigned URL, and complete it. Until a completed upload exists the callsign has no evidence and a reviewer cannot verify it, which is why there is no field here for a key.",
+        "properties": {
+          "value": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 10
           },
           "validFrom": {
             "type": "string",
@@ -12863,6 +13251,11 @@
             "minLength": 3,
             "maxLength": 2000,
             "description": "What the reviewer saw and why it settles the claim."
+          },
+          "allowWithoutEvidence": {
+            "type": "boolean",
+            "default": false,
+            "description": "Verify a callsign that has no completed evidence. Off by default, and the refusal names the missing upload. Setting it is recorded in the audit trail as `identity.callsign_verified_without_evidence`, with the reason above — a check that can be bypassed silently is not a check, and one that cannot be bypassed at all fails the operator who is looking at a licence in another system."
           },
           "validTo": {
             "type": "string",

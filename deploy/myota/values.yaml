@@ -212,6 +212,19 @@ services:
       # The Secret applied by hand from `secrets/core.sops.yaml` (ADR-0003).
       secretName: myota-core-db-credentials
       secretKey: app-password
+    # Object storage for callsign evidence (ADR-0019's shared instance, X23). Empty
+    # `endpoint` means the deployment has no storage: the service starts, serves everything,
+    # and refuses an evidence upload with a sentence naming what is missing.
+    #
+    # The credential is the same Secret `geodata` mounts (one user per environment); the
+    # bucket is not — `core` writes evidence to `records`, `geodata` writes imports to
+    # `imports`, and neither can reach the other's.
+    storage:
+      endpoint: ""
+      signingEndpoint: ""
+      region: us-east-1
+      bucketRecords: ""
+      secretName: s3-credentials
     # Holds `jwt-seed-base64` and `mfa-key-base64`. Applied by hand; a bundle that
     # could carry it would be a bundle that could leak it.
     signingSecretName: myota-core-signing

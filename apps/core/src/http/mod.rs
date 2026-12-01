@@ -43,17 +43,42 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Token signing and verification.
     pub tokens: Arc<TokenService>,
+    /// Object storage, when it is configured.
+    ///
+    /// One client, one bucket (`records`), built once: the bucket is fixed at construction
+    /// so a bucket name can never arrive with a request. `None` means the deployment has no
+    /// storage, and evidence uploads are refused with a sentence saying so.
+    pub storage: Option<Arc<myota_storage::Client>>,
 }
 
 impl AppState {
     /// Builds a state from its parts.
     #[must_use]
     pub fn new(pool: PgPool, config: Arc<Config>, tokens: Arc<TokenService>) -> Self {
+        let storage = config.storage.as_ref().map(|storage| {
+            Arc::new(myota_storage::Client::new(
+                storage.settings.clone(),
+                storage.records_bucket.clone(),
+            ))
+        });
         Self {
             pool,
             config,
             tokens,
+            storage,
         }
+    }
+
+    /// The storage client, or a refusal naming what is missing.
+    pub(crate) fn storage(&self) -> Result<&Arc<myota_storage::Client>, Problem> {
+        self.storage.as_ref().ok_or_else(|| {
+            Problem::new(
+                ProblemType::Internal,
+                "Object storage is not configured for this service, so evidence cannot be \
+                 uploaded or read. The deployment is missing `CORE_S3_ENDPOINT` and the \
+                 `s3-credentials` Secret.",
+            )
+        })
     }
 
     /// The sign-in flow over this state.
@@ -91,6 +116,7 @@ async fn attach_peer(mut request: Request, next: axum::middleware::Next) -> Resp
 
 mod authority;
 mod categories;
+mod evidence;
 mod identity;
 mod operations;
 mod participant_auth;
@@ -122,6 +148,7 @@ pub fn router(state: AppState) -> Router {
         // The admins section: list, read, MFA reset, suspension, sessions.
         .merge(identity::routes())
         // The participants section: support at volume, and no role-grant route at all.
+        .merge(evidence::routes())
         .merge(participants::routes())
         // Programmes: content, an immutable published policy, and the category set.
         .merge(programmes::routes())

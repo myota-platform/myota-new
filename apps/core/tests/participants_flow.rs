@@ -507,6 +507,19 @@ async fn a_callsign_decision_needs_no_freshness_prompt_but_closing_an_account_do
     let email = format!("freshness-{}@example.org", Uuid::new_v4());
     let account = harness.participant(&email).await;
     let callsign = harness.add_callsign(account, "EA7FRS", "UNVERIFIED").await;
+    // The evidence a review would be looking at. This test is about freshness, and since X23
+    // a verification without uploaded evidence is refused — so the fixture has to be one a
+    // reviewer could legitimately decide.
+    sqlx::query(
+        "INSERT INTO callsign_evidence (id, callsign_id, evidence_type, source)
+         VALUES ($1, $2, 'licence', $3)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(callsign)
+    .bind(format!("evidence/{account}/{callsign}/fixture"))
+    .execute(&harness.pool)
+    .await
+    .expect("inserting the evidence a reviewer would read");
 
     // Routine review: no re-authentication needed.
     let (status, _, body) = harness

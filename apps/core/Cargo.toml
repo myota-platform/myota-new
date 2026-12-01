@@ -80,6 +80,11 @@ webpki-roots = "0.26"
 # `core.role.changed.v1` inside the transaction that changes it.
 myota-ops = { path = "../../libs/ops/rust" }
 
+# SigV4 and the S3 client, shared with `geodata`. Callsign evidence is uploaded to Silo with
+# a presigned URL and read back with another; neither the bytes nor a signature pass through
+# this service except as a URL.
+myota-storage = { path = "../../libs/storage/rust" }
+
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
@@ -88,3 +93,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # exercise the same handlers, extractors and error mapping the deployment does.
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+# The evidence tests upload to a presigned URL over a real socket, and read one back. The
+# client the tests use is the same reqwest the storage crate uses, so the signature and the
+# transport are exercised rather than described.
+reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"] }

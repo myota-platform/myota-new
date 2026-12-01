@@ -27,6 +27,10 @@
 //! checks-ops` follows: a suite that cannot run says so instead of silently
 //! reporting success.
 
+pub mod s3;
+
+pub use s3::FakeS3;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -51,6 +55,8 @@ const MAIL_WAIT_ATTEMPTS: usize = 100;
 
 /// The origin the participant application is served from, as the mail templates see it.
 pub const PARTICIPANT_ORIGIN: &str = "https://participants.test.example.org";
+/// The bucket the fake S3 serves `core`'s evidence from.
+pub const TEST_RECORDS_BUCKET: &str = "myota-test-records";
 
 /// The service this suite configures as an internal client.
 pub const TEST_SERVICE: &str = "geodata";
@@ -77,6 +83,8 @@ pub struct Harness {
     pub tokens: Arc<TokenService>,
     /// Where this process's maildrop transport writes rendered messages.
     pub mail_dir: PathBuf,
+    /// The fake S3, when this harness was built with [`Harness::with_storage`].
+    pub s3: Option<FakeS3>,
     /// The address this harness's participant calls appear to come from.
     ///
     /// The registration and resend limits are per client, and this suite shares one
@@ -100,6 +108,55 @@ impl Harness {
     /// test reads only the files addressed to its own (unique) address.
     pub async fn with_maildrop() -> Option<Self> {
         Self::build(true).await
+    }
+
+    /// The harness with object storage pointed at a fake S3 on loopback.
+    ///
+    /// A real socket rather than a mocked client: the evidence flow's guarantees are about
+    /// a presigned URL that works, a `HEAD` that reports what landed, and a media type that
+    /// has to survive storage. A mock would assert that the handler calls the functions it
+    /// calls.
+    pub async fn with_storage() -> Option<Self> {
+        let mut harness = Self::build(false).await?;
+        let fake = FakeS3::start().await;
+
+        let config = Arc::new(
+            Config::from_lookup(|name| match name {
+                "CORE_DATABASE_URL" => Some(harness.config.database_url.clone()),
+                "CORE_JWT_SEED_BASE64" => Some(base64_key(&[21_u8; 32])),
+                "CORE_MFA_KEY_BASE64" => Some(base64_key(&[22_u8; 32])),
+                "CORE_JWT_KEY_ID" => Some("core-test".to_string()),
+                "CORE_PUBLIC_BASE_URL" => Some(PARTICIPANT_ORIGIN.to_string()),
+                "CORE_TRUST_FORWARDED_FOR" => Some("false".to_string()),
+                "CORE_SERVICE_CLIENTS" => {
+                    Some(format!(r#"{{"{TEST_SERVICE}":"{TEST_SERVICE_SECRET}"}}"#))
+                }
+                // The signing endpoint is the fake's own address: a presigned URL whose host
+                // the test cannot reach would fail at the socket, which is the point.
+                "CORE_S3_ENDPOINT" => Some(fake.url.clone()),
+                "CORE_S3_SIGNING_ENDPOINT" => Some(fake.url.clone()),
+                "CORE_S3_BUCKET_RECORDS" => Some(TEST_RECORDS_BUCKET.to_string()),
+                "CORE_S3_ACCESS_KEY" => Some("test-access-key".to_string()),
+                "CORE_S3_SECRET_KEY" => Some("test-secret-key".to_string()),
+                _ => None,
+            })
+            .expect("the storage test configuration is valid"),
+        );
+
+        let tokens = Arc::new(TokenService::new(
+            &config.token_seed,
+            config.token_key_id.clone(),
+            config.access_ttl,
+        ));
+        harness.app = router(AppState::new(
+            harness.pool.clone(),
+            Arc::clone(&config),
+            Arc::clone(&tokens),
+        ));
+        harness.config = config;
+        harness.tokens = tokens;
+        harness.s3 = Some(fake);
+        Some(harness)
     }
 
     async fn build(with_maildrop: bool) -> Option<Self> {
@@ -166,6 +223,7 @@ impl Harness {
             config,
             tokens,
             mail_dir,
+            s3: None,
             client_ip: format!("10.{}.{}.{}", octets[0], octets[1], octets[2] | 1),
         })
     }

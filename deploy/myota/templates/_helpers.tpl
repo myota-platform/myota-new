@@ -195,6 +195,32 @@ the same link a handler would have written.
       name: {{ $core.serviceClientsSecretName }}
       key: clients.json
       optional: true
+{{- $storage := $core.storage | default dict }}
+{{- if $storage.endpoint }}
+# Object storage for callsign evidence. The `records` bucket, and the same credential
+# Secret `geodata` mounts: one user per environment (ADR-0009), separate buckets so a
+# mistake in one service cannot reach the other's files.
+- name: CORE_S3_ENDPOINT
+  value: {{ $storage.endpoint | quote }}
+- name: CORE_S3_SIGNING_ENDPOINT
+  value: {{ $storage.signingEndpoint | quote }}
+- name: CORE_S3_REGION
+  value: {{ $storage.region | default "us-east-1" | quote }}
+- name: CORE_S3_BUCKET_RECORDS
+  value: {{ $storage.bucketRecords | quote }}
+- name: CORE_S3_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ $storage.secretName | default "s3-credentials" }}
+      key: access-key
+      optional: true
+- name: CORE_S3_SECRET_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ $storage.secretName | default "s3-credentials" }}
+      key: secret-key
+      optional: true
+{{- end }}
 # The gateway forwards X-Forwarded-For; believing it is correct only because nothing
 # else can reach this Service directly.
 - name: CORE_TRUST_FORWARDED_FOR

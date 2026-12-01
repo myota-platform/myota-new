@@ -29,6 +29,9 @@ COPY apps/core/src ./apps/core/src
 # file: without it the binary does not compile.
 COPY apps/core/assets ./apps/core/assets
 COPY libs/ops/rust ./libs/ops/rust
+# SigV4 and the S3 client, for the presigned evidence URLs. The same crate `geodata` uses;
+# two implementations of a signer is one more than the test that checks it can cover.
+COPY libs/storage/rust ./libs/storage/rust
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/apps/core/target \

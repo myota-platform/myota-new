@@ -98,6 +98,19 @@ pub mod event {
     pub const CALLSIGN_VERIFIED: &str = "identity.callsign_verified";
     /// A callsign's evidence was rejected.
     pub const CALLSIGN_REJECTED: &str = "identity.callsign_rejected";
+    /// A callsign was verified without evidence, with the reviewer's stated reason.
+    pub const CALLSIGN_VERIFIED_WITHOUT_EVIDENCE: &str =
+        "identity.callsign_verified_without_evidence";
+    /// A participant declared an evidence upload and was given a presigned URL.
+    pub const EVIDENCE_UPLOAD_DECLARED: &str = "identity.evidence_upload_declared";
+    /// An evidence upload completed and the object matched the declaration.
+    pub const EVIDENCE_UPLOADED: &str = "identity.evidence_uploaded";
+    /// An evidence upload completed with an object that was not what was declared, and was
+    /// deleted rather than recorded.
+    pub const EVIDENCE_UPLOAD_REFUSED: &str = "identity.evidence_upload_refused";
+    /// An administrator opened a participant's evidence. The read is personal data, so the
+    /// fact that somebody looked is a security event.
+    pub const EVIDENCE_VIEWED: &str = "identity.evidence_viewed";
     /// A participant account was closed.
     pub const PARTICIPANT_CLOSED: &str = "authority.participant_closed";
     /// A closed participant account was reopened.

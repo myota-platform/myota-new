@@ -138,9 +138,6 @@ struct ProfileUpdate {
 #[serde(rename_all = "camelCase")]
 struct CallsignCreate {
     value: String,
-    evidence_type: String,
-    #[serde(default)]
-    evidence_object_key: Option<String>,
     #[serde(default)]
     valid_from: Option<chrono::NaiveDate>,
     #[serde(default)]
@@ -221,10 +218,10 @@ struct SessionEntry {
 // ── the caller ───────────────────────────────────────────────────────────────
 
 /// Who is calling, as far as the participant surface is concerned.
-struct Caller {
-    account_id: Uuid,
-    session_id: Uuid,
-    token_id: Option<Uuid>,
+pub(crate) struct Caller {
+    pub(crate) account_id: Uuid,
+    pub(crate) session_id: Uuid,
+    pub(crate) token_id: Option<Uuid>,
 }
 
 /// Resolves a participant from the bearer token or the session cookie.
@@ -232,7 +229,7 @@ struct Caller {
 /// The audience check is here and not only at the gateway: a service must not rely on a
 /// proxy for its own authorisation, and an administrator token on a participant route is a
 /// bug worth refusing.
-async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, Problem> {
+pub(crate) async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, Problem> {
     if let Some(token) = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -417,15 +414,11 @@ async fn register(
             .execute(&mut *transaction)
             .await
             .map_err(internal)?;
-            sqlx::query(
-                "INSERT INTO callsign_evidence (id, callsign_id, evidence_type, source)
-                 VALUES ($1, $2, 'other', 'registration')",
-            )
-            .bind(Uuid::new_v4())
-            .bind(callsign_id)
-            .execute(&mut *transaction)
-            .await
-            .map_err(internal)?;
+            // **No evidence row.** The first version inserted `('other', 'registration')`,
+            // whose `source` was the literal string rather than an object key — a row that
+            // read as evidence and proved nothing. A registration is not a licence scan; the
+            // participant uploads one through `/v1/me/callsigns/{id}/evidence`, and until then
+            // the callsign has no evidence and no reviewer can verify it by accident.
             sqlx::query(
                 "INSERT INTO account_primary_callsign (account_id, callsign_id)
                  VALUES ($1, $2)",
@@ -1469,14 +1462,6 @@ async fn add_callsign(
     let Json(body) = body.map_err(body_problem)?;
     let value = body.value.trim().to_uppercase();
     check_callsign(&value)?;
-    if !matches!(
-        body.evidence_type.as_str(),
-        "licence" | "official_listing" | "other"
-    ) {
-        return Err(validation(
-            "evidenceType must be `licence`, `official_listing` or `other`.".to_string(),
-        ));
-    }
 
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM callsign WHERE account_id = $1 AND value = $2)",
@@ -1507,17 +1492,9 @@ async fn add_callsign(
     .execute(&mut *transaction)
     .await
     .map_err(internal)?;
-    sqlx::query(
-        "INSERT INTO callsign_evidence (id, callsign_id, evidence_type, source)
-         VALUES ($1, $2, $3, $4)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(id)
-    .bind(&body.evidence_type)
-    .bind(body.evidence_object_key.as_deref())
-    .execute(&mut *transaction)
-    .await
-    .map_err(internal)?;
+    // **No evidence row here.** A claim and its proof are separate acts: the proof is a file
+    // the participant uploads afterwards, and a row created before the file exists is a row
+    // that says evidence exists when it does not (X23).
     // The first callsign is primary: an operator with one licence has one home callsign, and
     // asking them to choose would be a step with one possible answer.
     sqlx::query(

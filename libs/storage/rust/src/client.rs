@@ -103,6 +103,19 @@ pub struct CompletedPart {
     pub etag: String,
 }
 
+/// What a `HEAD` says about an object that exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectMeta {
+    /// The size the server recorded, which is the one that counts: a client's declared size
+    /// is a promise, and this is the answer.
+    pub bytes: u64,
+    /// The media type storage recorded. Empty when the upload sent none, which is itself a
+    /// reason to refuse.
+    pub content_type: String,
+    /// The ETag, quotes included, or empty when the endpoint did not send one.
+    pub etag: String,
+}
+
 impl Client {
     /// Builds a client for one bucket from configuration.
     ///
@@ -186,6 +199,108 @@ impl Client {
             Utc::now(),
         );
         format!("{}{path}?{}", self.settings.signing_endpoint, signed.query)
+    }
+
+    /// Mints a presigned URL for a single-shot `PUT`, signed against the **public** host.
+    ///
+    /// One object, one method, one expiry. The signature covers the host and the path, so
+    /// editing either invalidates it; it does not cover the content type, which is why a
+    /// caller that cares checks the object with [`Client::head`] before trusting it.
+    #[must_use]
+    pub fn presign_put(&self, key: &str) -> String {
+        let path = format!("/{}/{}", self.bucket, key);
+        let host = host_of(&self.settings.signing_endpoint);
+        let signed = sigv4::presign(
+            &self.credentials,
+            "PUT",
+            &host,
+            &path,
+            Vec::new(),
+            self.settings.presign_ttl,
+            Utc::now(),
+        );
+        format!("{}{path}?{}", self.settings.signing_endpoint, signed.query)
+    }
+
+    /// Mints a presigned `GET` for one key, valid for `ttl`.
+    ///
+    /// The TTL is the caller's rather than the client's, because the two capabilities are
+    /// not the same: an upload URL is handed to the person who is uploading, and a read URL
+    /// for a licence scan is a short-lived permission to see personal data.
+    #[must_use]
+    pub fn presign_get_for(&self, key: &str, ttl: Duration) -> String {
+        let path = format!("/{}/{}", self.bucket, key);
+        let host = host_of(&self.settings.signing_endpoint);
+        let signed = sigv4::presign(
+            &self.credentials,
+            "GET",
+            &host,
+            &path,
+            Vec::new(),
+            ttl,
+            Utc::now(),
+        );
+        format!("{}{path}?{}", self.settings.signing_endpoint, signed.query)
+    }
+
+    /// Reads an object's size and media type, or `None` when it does not exist.
+    ///
+    /// This is what makes "the bytes that arrived are the bytes that were declared" a check
+    /// rather than a claim: the declared size and type are a client's promise, and this is
+    /// the server's answer.
+    pub async fn head(&self, key: &str) -> Result<Option<ObjectMeta>, StorageError> {
+        let path = format!("/{}/{}", self.bucket, key);
+        let response = match self
+            .send(
+                "HEAD",
+                &self.settings.endpoint,
+                &path,
+                &[],
+                Vec::new(),
+                Vec::new(),
+            )
+            .await
+        {
+            Ok(response) => response,
+            // A missing object is an answer, not a failure: the caller is checking whether
+            // an upload happened, and "it did not" is the useful result.
+            Err(StorageError::Refused { status: 404, .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+
+        let header = |name: &str| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_string()
+        };
+        Ok(Some(ObjectMeta {
+            bytes: header("content-length").parse().unwrap_or(0),
+            content_type: header("content-type"),
+            etag: header("etag"),
+        }))
+    }
+
+    /// Deletes one object. A missing object is success: the caller wanted it gone.
+    pub async fn delete_object(&self, key: &str) -> Result<(), StorageError> {
+        let path = format!("/{}/{}", self.bucket, key);
+        match self
+            .send(
+                "DELETE",
+                &self.settings.endpoint,
+                &path,
+                &[],
+                Vec::new(),
+                Vec::new(),
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(StorageError::Refused { status: 404, .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Completes a multipart upload with the parts the client reported.

@@ -61,6 +61,13 @@ pub const DEFAULT_LOCKOUT_DURATION: Duration = Duration::from_secs(15 * 60);
 /// Wrong second-factor codes allowed per challenge before it is burned.
 pub const CHALLENGE_ATTEMPT_LIMIT: i32 = 5;
 
+/// How long a presigned URL stays valid: fifteen minutes.
+///
+/// Long enough for one part on a poor mobile connection, short enough that a leaked URL is
+/// not a standing grant. A read URL for a reviewer uses a shorter one — see
+/// `http::evidence`.
+pub const DEFAULT_PRESIGN_TTL: Duration = Duration::from_secs(15 * 60);
+
 /// The issuer claim. The gateway refuses any other value, so it is a constant of
 /// the deployment rather than a per-environment setting.
 pub const TOKEN_ISSUER: &str = "myota-core";
@@ -134,6 +141,13 @@ pub struct Config {
     /// gateway, false when the service is addressed directly — otherwise a caller
     /// could choose its own rate-limit bucket by inventing a header.
     pub trust_forwarded_for: bool,
+    /// Object storage, when it is configured.
+    ///
+    /// `None` when nothing is set, which is a valid deployment: the service starts, serves
+    /// everything, and refuses an evidence upload with a sentence naming what is missing.
+    /// That is the same rule `geodata` follows, and for the same reason — a missing
+    /// credential must not take the catalogue down.
+    pub storage: Option<StorageConfig>,
 }
 
 impl std::fmt::Debug for Config {
@@ -161,6 +175,7 @@ impl std::fmt::Debug for Config {
                 "service_clients",
                 &self.service_clients.keys().collect::<Vec<_>>(),
             )
+            .field("storage", &self.storage)
             .finish()
     }
 }
@@ -238,7 +253,76 @@ impl Config {
             mail_transport: mail_transport(&lookup)?,
             service_clients: service_clients(&lookup)?,
             trust_forwarded_for: boolean(&lookup, "CORE_TRUST_FORWARDED_FOR", true)?,
+            storage: StorageConfig::from_lookup(&lookup)?,
         })
+    }
+}
+
+/// Object storage, as `core` needs it: where storage is, who we are, and which bucket
+/// holds the records.
+///
+/// The credential is shared with `geodata` (one user per environment, ADR-0009) and the
+/// bucket is not: `geodata` writes import sources, `core` writes callsign evidence, and the
+/// two live in different buckets so a mistake in one cannot reach the other.
+#[derive(Clone)]
+pub struct StorageConfig {
+    /// Everything the shared client needs.
+    pub settings: myota_storage::Settings,
+    /// The bucket evidence and certificates live in.
+    pub records_bucket: String,
+}
+
+impl std::fmt::Debug for StorageConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StorageConfig")
+            .field("settings", &self.settings)
+            .field("records_bucket", &self.records_bucket)
+            .finish()
+    }
+}
+
+impl StorageConfig {
+    /// Reads the storage configuration.
+    ///
+    /// `None` when `CORE_S3_ENDPOINT` is unset — an environment that has not provisioned
+    /// Silo yet. A partial configuration is an error rather than a silent `None`: a client
+    /// that signs for one host and reads from another fails as `SignatureDoesNotMatch`
+    /// somewhere far from the value that caused it.
+    fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
+        let get = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+
+        let Some(endpoint) = get("CORE_S3_ENDPOINT") else {
+            // A credential without an endpoint is a half-configured deployment, and it is
+            // worth saying so rather than starting as though nothing were configured.
+            if get("CORE_S3_ACCESS_KEY").is_some() {
+                return Err(ConfigError(
+                    "CORE_S3_ACCESS_KEY is set but CORE_S3_ENDPOINT is not: storage is \
+                     half-configured"
+                        .into(),
+                ));
+            }
+            return Ok(None);
+        };
+
+        let required = |name: &'static str| {
+            get(name).ok_or_else(|| {
+                ConfigError(format!("{name} is required when CORE_S3_ENDPOINT is set"))
+            })
+        };
+        Ok(Some(Self {
+            settings: myota_storage::Settings {
+                endpoint: endpoint.trim_end_matches('/').to_string(),
+                signing_endpoint: required("CORE_S3_SIGNING_ENDPOINT")?
+                    .trim_end_matches('/')
+                    .to_string(),
+                region: get("CORE_S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
+                access_key: required("CORE_S3_ACCESS_KEY")?,
+                secret_key: required("CORE_S3_SECRET_KEY")?,
+                presign_ttl: seconds(lookup, "CORE_S3_PRESIGN_TTL_SECONDS", DEFAULT_PRESIGN_TTL)?,
+            },
+            records_bucket: required("CORE_S3_BUCKET_RECORDS")?,
+        }))
     }
 }
 
