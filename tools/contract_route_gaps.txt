@@ -1,0 +1,90 @@
+# Operations the contract declares and no route serves.
+#
+# One line per gap: `<service> <METHOD> <path> # reason, and who owns it`.
+# `tools/check_contract_routes.py` fails the build when a declared operation is
+# missing from this file, and when an entry here has started being routed — the
+# list can only shrink. Regenerate with `--update` after deciding what a line means;
+# never to make a build pass.
+#
+# 58 gap(s), grouped by the chunk that owns them. X14 (#36) is the issue that asked
+# for this file; the chunks below are where the work lives.
+#
+#   X26 (#57)  internal surface parity — the event feed X21 relays into, and the
+#              readiness and contract endpoints activity is missing
+#   A16 (#58)  the core administration reads — notification ledger, email
+#              suppressions, administrator sessions, administrator audit
+#   A17 (#59)  geodata proposals, end to end — submit, withdraw, review
+#   A18 (#60)  geodata entity authoring — create, correct, publish, attach,
+#              history, provenance
+#   A19 (#61)  geodata import schedules and snapshots
+#   A20 (#62)  activity administration — QSO corrections and award requests
+#   P9  (#63)  the participant surface — notifications, statistics, activation
+#              cancel and its log
+#   X17 (#41)  activity log imports — the ADIF work that issue already owns
+
+## core
+
+core GET /internal/events # X26 · the feed X21's relay publishes into; nothing serves it yet
+core POST /internal/events/ack # X26 · same feed; the consumer's acknowledgement is what stops replays
+core POST /internal/introspect # X26 · the signed introspection response `/internal/authorize` is documented to return
+core GET /v1/me/notifications # P9 · the notification ledger has a writer and no participant reader
+core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what they were sent as read
+core GET /v1/admin/notifications # A16 · delivery ledger visible only to SQL
+core GET /v1/admin/notifications/{} # A16 · one notification, for the console's detail view
+core POST /v1/admin/notifications/{}/redrive # A16 · the redrive the delivery-attempt table was built for
+core GET /v1/admin/email-suppressions # A16 · `email_suppression` is written by the worker and read by nobody
+core POST /v1/admin/email-suppressions # A16 · an operator cannot suppress an address by hand
+core DELETE /v1/admin/email-suppressions/{} # A16 · nor lift a suppression that was added in error
+core GET /v1/admin/auth/sessions # A16 · participants can list their sessions; administrators cannot
+core DELETE /v1/admin/auth/sessions/{} # A16 · so an administrator cannot end a session they do not recognise
+core GET /v1/admin/identity/admins/{}/audit # A16 · `security_event` is append-only and shown nowhere
+
+## geodata
+
+geodata GET /internal/events # X26 · the same feed, for the service that consumes geodata events
+geodata POST /internal/events/ack # X26 · the same feed
+geodata GET /v1/proposals # A17 · participant proposals have a table and no API
+geodata POST /v1/proposals # A17 · there is no way for a participant to propose a place
+geodata GET /v1/proposals/{} # A17 · nor to read the one they proposed
+geodata POST /v1/proposals/{}/withdraw # A17 · nor to take it back
+geodata GET /v1/admin/proposals # A17 · the review queue is a table nothing lists
+geodata POST /v1/admin/proposals/{}/approve # A17 · approval exists only as a state the schema allows
+geodata POST /v1/admin/proposals/{}/reject # A17 · and rejection likewise
+geodata POST /v1/entities # A18 · a place can only arrive through an import today
+geodata PATCH /v1/entities/{} # A18 · no correction path, so a wrong import is edited in SQL
+geodata POST /v1/entities/{}/publish # A18 · publication is a status the importer sets, not an act an operator takes
+geodata POST /v1/entities/{}/attachments # A18 · `entity_attachment` is written by the importer only
+geodata DELETE /v1/entities/{}/attachments/{} # A18 · an attachment cannot be removed
+geodata GET /v1/entities/{}/history # A18 · `entity_review` records who decided what; nothing shows it
+geodata GET /v1/entities/{}/provenance # A18 · `entity_provenance` is written and never read
+geodata GET /v1/admin/sources/{}/schedules # A19 · `import_schedule` has no API
+geodata POST /v1/admin/sources/{}/schedules # A19 · an import cannot be scheduled from the console
+geodata PATCH /v1/admin/sources/{}/schedules/{} # A19 · nor rescheduled
+geodata DELETE /v1/admin/sources/{}/schedules/{} # A19 · nor cancelled
+geodata GET /v1/admin/sources/{}/snapshots # A19 · `source_snapshot` is written by the importer and listed nowhere
+
+## activity
+
+activity GET /internal/events # X26 · the same feed
+activity POST /internal/events/ack # X26 · the same feed
+activity GET /internal/healthz # X26 · the other two services serve it; this one serves /healthz only
+activity GET /internal/openapi.json # X26 · activity does not serve its own contract, so the composer cannot check it
+activity POST /v1/activations/{}/log-imports # X17 · the ADIF upload that issue already owns
+activity GET /v1/activations/{}/log-imports # X17 · and its listing
+activity GET /v1/log-imports/{} # X17 · and the import's state
+activity GET /v1/log-imports/{}/rows # X17 · and its per-row result, which is what tells a user what failed
+activity POST /v1/activations/{}/cancel # P9 · an activation can be started and closed, never cancelled
+activity GET /v1/activations/{}/qsos # P9 · the log is readable only through the activation that produced it
+activity GET /v1/statistics/me # P9 · the participant's own totals
+activity GET /v1/statistics/{}/{} # P9 · programme and entity statistics
+activity GET /v1/statistics/{}/{}/leaderboard # P9 · and the leaderboard the statistics tables were built to answer
+activity PATCH /v1/qsos/{} # A20 · a logged QSO cannot be corrected
+activity DELETE /v1/qsos/{} # A20 · nor withdrawn
+activity POST /v1/qsos/{}/corrections # A20 · the correction table exists; nothing writes it
+activity GET /v1/admin/qso-corrections # A20 · and nothing reviews it
+activity POST /v1/admin/qso-corrections/{}/approve # A20 · approve
+activity POST /v1/admin/qso-corrections/{}/reject # A20 · reject
+activity GET /v1/admin/award-requests # A20 · ADR-0018 says approve and reject are unused because a satisfied request issues immediately; the states still exist
+activity POST /v1/admin/award-requests/{}/approve # A20 · or the administration surface should be removed — that is A20's decision
+activity POST /v1/admin/award-requests/{}/issue # A20 · same
+activity POST /v1/admin/award-requests/{}/reject # A20 · same

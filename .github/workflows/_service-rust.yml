@@ -37,6 +37,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # Every operation a contract declares must have a route that serves it, and the gap
+      # list in `tools/contract_route_gaps.txt` is a ratchet: a new declared-but-unrouted
+      # operation fails, and so does an entry that has started being routed. A contract
+      # change and a router change both land here, so this is the one place the two are
+      # compared.
+      - name: contract routes
+        run: python3 tools/check_contract_routes.py
+
       # An absent directory means the chunk has not run; an existing directory
       # without a manifest means something is wrong. Only the second fails.
       - name: is the service scaffolded?

@@ -41,6 +41,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # Every operation a contract declares must have a route that serves it, and the gap
+      # list in `tools/contract_route_gaps.txt` is a ratchet: a new declared-but-unrouted
+      # operation fails, and so does an entry that has started being routed. A contract
+      # change and a router change both land here, so this is the one place the two are
+      # compared.
+      - name: contract routes
+        run: python3 tools/check_contract_routes.py
+
       # Before the toolchain, deliberately. `setup-go` with a cache path that does
       # not exist yet warns on every run, and noise in a green build is how people
       # stop reading logs.
