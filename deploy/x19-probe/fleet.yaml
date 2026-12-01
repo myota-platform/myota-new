@@ -1,0 +1,16 @@
+# A throwaway bundle for X19's acceptance test, deleted once the test is recorded.
+#
+# It installs one Deployment — the gateway, which needs no database and no Secret — so a broken
+# upgrade can be produced in seconds without three PostgreSQL instances in a scratch namespace.
+# `atomic: true` is the setting under test; `timeoutSeconds` is short because the point is the
+# timeout, not patience.
+defaultNamespace: myota-x19-probe
+keepResources: false
+helm:
+  repo: oci://ghcr.io/myota-platform/charts/myota
+  version: 0.11.17
+  releaseName: myota-x19
+  valuesFiles:
+    - values.yaml
+  timeoutSeconds: 90
+  atomic: true
