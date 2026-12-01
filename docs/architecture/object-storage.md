@@ -341,16 +341,27 @@ days old. That is the trade, stated rather than implied.
 
 ## Encryption at rest
 
-**Not available on this deployment.** Silo is configured to read a KMS master key
-(`MINIO_KMS_SECRET_KEY_FILE`), the file is absent, and server-side encryption
-therefore cannot be enabled. `evidence` holds scans of licences — personal data —
-and it is stored unencrypted at rest on the node's disk.
+**Not used, deliberately.** `evidence` holds scans of licences — personal data — and it
+is stored unencrypted on the node's disk. The decision is [ADR-0021](../decisions/0021-evidence-is-unencrypted-because-we-operate-the-store.md),
+and its reasoning is that Silo is a store *we* operate: a single `local-path` volume on a
+machine in our control, with no second party between us and the bytes.
 
-That is a real gap, not an oversight to gloss: it is recorded as **X4** with the
-options (provision the KMS key file and enable SSE-S3 per bucket, or accept it
-because the disk itself is not encrypted either). Until it is resolved, the controls
-that do hold are: the bucket is not public, the credential cannot list other
-tenants' buckets, and access is presigned with short expiry.
+Server-side encryption defends against someone who has the disk but not the running system — a
+provider's staff, a snapshot sent for repair, a stolen drive. Here that someone does not exist,
+and a KMS key would sit in a Kubernetes Secret on that same volume: an adversary who can read
+the disk can read the key, so SSE-S3 would move the key one file away from the data and call
+the distance security. The node's volume is not encrypted either, so there is nothing for a
+bucket-level layer to sit on top of meaningfully.
+
+What does hold, and is what access actually rests on: the bucket is not public, the credential
+cannot list or read other tenants' buckets, every read is a presigned URL with a short expiry,
+and policy forbids deletes under `certificates/`. `tools/provision_silo.py --check` enforces
+the last of those.
+
+**This reverses** the day any part of the storage path stops being ours — a hosted object
+store, a snapshot shipped off-site, a node sent for repair, or a backup destination we do not
+control. A backup of `evidence/` must be encrypted before it leaves this node; that condition
+belongs to the backup work ADR-0020 defers.
 
 ## Threat notes
 

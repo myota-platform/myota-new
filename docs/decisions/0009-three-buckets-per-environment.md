@@ -97,9 +97,10 @@ the failure the policy restriction already covers. A real backup is the answer
 - **The 30-day expiry weakens import replay.** Provenance keeps the source reference
   and the checksum, so it still says what was read and when; the bytes are gone and
   a byte-identical replay needs a re-fetch. Accepted, and recorded in the document.
-- **Storage is unencrypted at rest**, because Silo's KMS key file is absent. That is
-  not caused by this decision, but it is where the consequence lands, so it is
-  tracked as X4.
+- **Storage is unencrypted at rest**, deliberately: Silo is a store we operate, so
+  bucket-level encryption would sit above an unencrypted volume with its key on the same
+  disk. [ADR-0021](0021-evidence-is-unencrypted-because-we-operate-the-store.md) records the
+  reasoning, the residual risk and the triggers that would reverse it.
 
 ## Verification
 
