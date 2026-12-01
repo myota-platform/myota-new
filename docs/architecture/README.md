@@ -136,6 +136,11 @@ sequenceDiagram
     Core->>DB: status = active + outbox event, one transaction
     Core-->>Geo: geodata pulls core.programme.published.v1
     Core-->>Act: activity pulls core.programme.published.v1
+    Admin->>Console: Publishes a new policy version
+    Console->>API: POST /v1/admin/programmes/{id}/policy-drafts/{draftId}/publish
+    Core->>DB: revision + 1, the version row, the outbox event — one transaction
+    Core-->>Geo: geodata pulls core.programme.updated.v1 and replaces its cache
+    Core-->>Act: activity pulls core.programme.updated.v1 and replaces its cache
     Admin->>Console: Reviews what changed
     Console->>API: GET /v1/admin/programmes/{id}/policy-versions
     API->>Core: newest first
@@ -208,6 +213,7 @@ one and not the other fails the build.
 | `core.account.created.v1` | core | activity |
 | `core.account.closed.v1` | core | activity, geodata |
 | `core.programme.published.v1` | core | activity, geodata |
+| `core.programme.updated.v1` | core | activity, geodata (replaces the cached rules and categories) |
 | `core.programme.archived.v1` | core | activity, geodata |
 | `core.role.changed.v1` | core | activity, geodata (invalidate cached scopes) |
 | `core.notification.requested.v1` | any service | core (the only sender) |

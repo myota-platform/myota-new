@@ -8,6 +8,7 @@
     "core.notification.requested.v1": "core.notification.requested.v1.json",
     "core.programme.archived.v1": "core.programme.archived.v1.json",
     "core.programme.published.v1": "core.programme.published.v1.json",
+    "core.programme.updated.v1": "core.programme.updated.v1.json",
     "core.role.changed.v1": "core.role.changed.v1.json",
     "geodata.entity.published.v1": "geodata.entity.published.v1.json",
     "geodata.entity.retired.v1": "geodata.entity.retired.v1.json",

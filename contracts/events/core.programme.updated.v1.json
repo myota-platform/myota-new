@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A programme's cached inputs changed",
+  "description": "Published when something a consumer caches about an active programme changes without the programme itself being published or archived: a new immutable policy version, or a replacement set of accepted categories. The event carries the whole snapshot rather than a delta, because a consumer's job is to replace what it holds, and a delta it applies to a stale base is worse than no event. `revision` is the programme's counter and increases by exactly one per event, so a consumer that has seen revision 7 can tell a re-delivery of 7 from the arrival of 8.",
+  "allOf": [
+    {
+      "$ref": "v1.schema.json"
+    },
+    {
+      "properties": {
+        "source": {
+          "const": "/core"
+        },
+        "type": {
+          "const": "core.programme.updated.v1"
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "programmeId",
+            "revision",
+            "status",
+            "entityTypeCodes",
+            "policyVersion"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "programmeId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "active",
+                "archived"
+              ]
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "entityTypeCodes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "policyVersion": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "specversion": "1.0",
+      "id": "018f3c1e-0000-4000-8000-000000000002",
+      "source": "/core",
+      "type": "core.programme.updated.v1",
+      "subject": "programme:7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42",
+      "time": "2026-12-01T12:00:00Z",
+      "datacontenttype": "application/json",
+      "data": {
+        "programmeId": "7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42",
+        "slug": "sota",
+        "name": "Summits on the Air",
+        "status": "active",
+        "revision": 4,
+        "entityTypeCodes": [
+          "summit",
+          "repeater_site"
+        ],
+        "policyVersion": 3
+      }
+    }
+  ]
+}

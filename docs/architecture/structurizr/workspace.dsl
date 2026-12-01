@@ -275,6 +275,12 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             core -> coreDb "Sets status=active, writes the outbox event in the same transaction"
             geodata -> core "Pulls core.programme.published.v1 on its next cycle"
             activity -> core "Pulls core.programme.published.v1 on its next cycle"
+            administrator -> adminWeb "Publishes a new policy version"
+            adminWeb -> gateway "POST /v1/admin/programmes/{id}/policy-drafts/{draftId}/publish"
+            gateway -> core "Checks programmes.manage and freshness"
+            core -> coreDb "Adds revision 1, the immutable version and the outbox event in one transaction"
+            geodata -> core "Pulls core.programme.updated.v1 and replaces the categories it cached"
+            activity -> core "Pulls core.programme.updated.v1 and replaces the rules it cached"
             adminWeb -> gateway "GET /v1/admin/programmes/{id}/policy-versions"
             gateway -> core "Serves the immutable history, newest first"
         }

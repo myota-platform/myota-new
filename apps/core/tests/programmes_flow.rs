@@ -1573,3 +1573,228 @@ async fn a_composed_policy_publishes_and_the_public_read_carries_it() {
     assert_eq!(status, StatusCode::OK, "{policy}");
     assert_eq!(policy["rules"], composed, "{policy}");
 }
+
+// ── X15: a programme's cached inputs change and say so (ADR-0025) ─────────────
+
+/// Reads the `core.programme.updated.v1` events for one programme, newest last.
+async fn programme_updated_events(harness: &Harness, programme_id: &str) -> Vec<Value> {
+    let subject = format!("programme:{programme_id}");
+    sqlx::query_scalar::<_, Value>(
+        "SELECT payload -> 'data' FROM ops.outbox_event
+          WHERE type = 'core.programme.updated.v1' AND subject = $1
+          ORDER BY seq",
+    )
+    .bind(&subject)
+    .fetch_all(&harness.pool)
+    .await
+    .expect("reading the event stream")
+}
+
+/// Publishes one policy version for a programme, through the real review path.
+async fn publish_one_policy_version(harness: &Harness, operator: &Operator, programme_id: &str) {
+    let (status, _, draft) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts"),
+            Some(draft_body(1)),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id = draft["id"].as_str().expect("a draft id").to_string();
+
+    for action in ["submit", "approve"] {
+        let (status, _, body) = harness
+            .send(
+                "POST",
+                &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/{action}"),
+                None,
+                &[("cookie", operator.cookie.clone())],
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{action}: {body}");
+    }
+
+    operator.freshen(harness).await;
+    let (status, _, version) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/policy-drafts/{draft_id}/publish"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{version}");
+}
+
+/// The gap this closes, for policy: a published version changed what `activity` evaluates
+/// awards against and wrote nothing, so a consumer that had cached the rules never learned.
+#[tokio::test]
+async fn publishing_a_policy_version_emits_a_programme_updated_event() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "policy-event").await;
+    let slug = unique_slug("policy-event");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+    let revision_before = programme["revision"].as_i64().expect("a revision");
+
+    assert!(
+        programme_updated_events(&harness, &programme_id)
+            .await
+            .is_empty(),
+        "creating a draft programme publishes nothing about its inputs"
+    );
+
+    publish_one_policy_version(&harness, &operator, &programme_id).await;
+    publish_one_policy_version(&harness, &operator, &programme_id).await;
+
+    let events = programme_updated_events(&harness, &programme_id).await;
+    assert_eq!(
+        events.len(),
+        2,
+        "one event per published version: {events:?}"
+    );
+
+    // The snapshot is what a consumer replaces its cache with, so it has to be complete.
+    let latest = &events[1];
+    assert_eq!(latest["programmeId"], programme_id.as_str());
+    assert_eq!(latest["slug"], slug.as_str());
+    assert_eq!(latest["policyVersion"], 2);
+    assert_eq!(latest["status"], "draft");
+    assert_eq!(latest["entityTypeCodes"][0], "summit");
+
+    // The counter moves by one per event, which is what makes a re-delivery distinguishable
+    // from a change.
+    let first = events[0]["revision"].as_i64().expect("a revision");
+    let second = events[1]["revision"].as_i64().expect("a revision");
+    assert_eq!(first, revision_before + 1);
+    assert_eq!(second, first + 1);
+
+    // And the API reports the same number, so a console can see what consumers see. Read
+    // through the slug route with an administrator's cookie, which is the one read that
+    // returns a draft: there is no `GET /v1/admin/programmes/{id}`.
+    let (status, _, reloaded) = harness
+        .send(
+            "GET",
+            &format!("/v1/programmes/{slug}"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reloaded}");
+    assert_eq!(reloaded["revision"], second);
+}
+
+/// The other half of the gap: replacing a live programme's categories wrote nothing.
+#[tokio::test]
+async fn replacing_a_programmes_categories_emits_a_programme_updated_event() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "types-event").await;
+    let slug = unique_slug("types-event");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    operator.freshen(&harness).await;
+    let (status, _, published) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/publish"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{published}");
+
+    // Publishing emits `published`, not `updated` — the lifecycle transition already carries
+    // the categories, and a second event for one act would be processed twice.
+    assert!(
+        programme_updated_events(&harness, &programme_id)
+            .await
+            .is_empty(),
+        "publishing a programme is not a change to its inputs"
+    );
+
+    let (status, _, replaced) = harness
+        .send(
+            "PUT",
+            &format!("/v1/admin/programmes/{programme_id}/entity-types"),
+            Some(json!({
+                "entityTypes": [
+                    { "code": "summit", "label": "Summit", "geometryPolicy": { "allowed": ["Point"] } },
+                    { "code": "park", "label": "Park", "geometryPolicy": { "allowed": ["Polygon"] } }
+                ]
+            })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    // A category that is not in the catalogue is refused before this, so the test uses one
+    // the seed provides; if the seed does not carry it the refusal names that and the
+    // assertion below is the useful failure.
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+
+    let events = programme_updated_events(&harness, &programme_id).await;
+    assert_eq!(events.len(), 1, "one event for one replacement: {events:?}");
+    assert_eq!(events[0]["status"], "active");
+    let codes: Vec<&str> = events[0]["entityTypeCodes"]
+        .as_array()
+        .expect("entityTypeCodes")
+        .iter()
+        .map(|code| code.as_str().unwrap_or_default())
+        .collect();
+    assert!(codes.contains(&"summit"), "{codes:?}");
+    assert!(codes.contains(&"park"), "{codes:?}");
+}
+
+/// Two changes, two events, and the revision is strictly increasing — the property a
+/// consumer's "have I seen this" check depends on.
+#[tokio::test]
+async fn a_policy_change_and_a_category_change_advance_one_counter() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "one-counter").await;
+    let slug = unique_slug("one-counter");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    publish_one_policy_version(&harness, &operator, &programme_id).await;
+    let (status, _, replaced) = harness
+        .send(
+            "PUT",
+            &format!("/v1/admin/programmes/{programme_id}/entity-types"),
+            Some(json!({
+                "entityTypes": [
+                    { "code": "summit", "label": "Summit", "geometryPolicy": { "allowed": ["Point"] } }
+                ]
+            })),
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+
+    let events = programme_updated_events(&harness, &programme_id).await;
+    let revisions: Vec<i64> = events
+        .iter()
+        .map(|event| event["revision"].as_i64().expect("a revision"))
+        .collect();
+    assert_eq!(revisions.len(), 2, "{events:?}");
+    assert!(
+        revisions[1] > revisions[0],
+        "the counter must increase: {revisions:?}"
+    );
+    assert_eq!(
+        events[0]["policyVersion"], 1,
+        "the policy event carries the version it published"
+    );
+    assert_eq!(
+        events[1]["policyVersion"], 1,
+        "the category event still carries the current policy version"
+    );
+}

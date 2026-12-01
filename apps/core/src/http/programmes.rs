@@ -157,6 +157,9 @@ pub struct ProgrammeView {
     pub default_entity_type: Option<String>,
     /// Its categories.
     pub entity_types: Vec<EntityTypeView>,
+    /// The counter carried on `core.programme.updated.v1` (ADR-0025). A client that caches
+    /// a programme compares this with the `revision` in the next event.
+    pub revision: i32,
     /// When it became active.
     pub published_at: Option<DateTime<Utc>>,
     /// When it stopped accepting new work.
@@ -770,6 +773,18 @@ async fn set_entity_types(
         .await
         .map_err(internal)?;
     insert_entity_types(&mut transaction, programme_id, &body.entity_types).await?;
+
+    // The categories are an input `geodata` validates against, so replacing them is a change
+    // a consumer has to hear about. The bump and the event are in the same transaction as the
+    // replacement: a consumer that saw revision N+1 without the new rows would be consistent
+    // with itself and wrong about the world (ADR-0025).
+    sqlx::query("UPDATE programme SET revision = revision + 1, updated_at = now() WHERE id = $1")
+        .bind(programme_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(internal)?;
+    enqueue_programme_updated(&mut transaction, programme_id).await?;
+
     transaction.commit().await.map_err(internal)?;
 
     Ok(Json(load_programme(&state.pool, programme_id).await?).into_response())
@@ -1303,6 +1318,16 @@ async fn publish_policy_draft(
     .await
     .map_err(internal)?;
 
+    // A published version is immutable and `activity` evaluates awards against the latest
+    // one, so this is the transition that made a cached rule set stale with nothing to say so.
+    // Same transaction as the version row, for the reason in `enqueue_programme_updated`.
+    sqlx::query("UPDATE programme SET revision = revision + 1, updated_at = now() WHERE id = $1")
+        .bind(programme_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(internal)?;
+    enqueue_programme_updated(&mut transaction, programme_id).await?;
+
     transaction.commit().await.map_err(internal)?;
 
     audit::record(
@@ -1504,11 +1529,12 @@ async fn list_public_programmes(
             Option<String>,
             Option<DateTime<Utc>>,
             Option<DateTime<Utc>>,
+            i32,
             DateTime<Utc>,
         ),
     >(
         "SELECT id, slug, name, status, default_entity_type, published_at, archived_at,
-                COALESCE(published_at, created_at) AS sort_at
+                revision, COALESCE(published_at, created_at) AS sort_at
            FROM programme
           WHERE ($1::text IS NULL OR status = $1)
             AND ($2::timestamptz IS NULL
@@ -1532,7 +1558,7 @@ async fn list_public_programmes(
     let mut next_cursor = None;
     for (
         index,
-        (id, slug, name, status, default_entity_type, published_at, archived_at, sort_at),
+        (id, slug, name, status, default_entity_type, published_at, archived_at, revision, sort_at),
     ) in rows.into_iter().enumerate()
     {
         if index as i64 == limit {
@@ -1548,6 +1574,7 @@ async fn list_public_programmes(
             status,
             default_entity_type,
             entity_types: load_entity_types(&state.pool, id).await?,
+            revision,
             published_at,
             archived_at,
         });
@@ -1716,6 +1743,61 @@ async fn is_programme_administrator(
 // ── loaders ───────────────────────────────────────────────────────────────────
 
 /// Loads one programme by id.
+/// Emits `core.programme.updated.v1` carrying the programme's whole cached snapshot.
+///
+/// Called from the two transitions that change what a consumer caches without changing the
+/// programme's lifecycle: a new policy version, and a replacement set of accepted categories
+/// (ADR-0025). Both used to write nothing, so a consumer that had cached the rules or the
+/// category list had no way to learn it was stale.
+///
+/// The snapshot is read *inside* the caller's transaction, so the event and the rows it
+/// describes commit together or not at all — and `revision` is read from the row rather than
+/// passed in, so the counter on the event is the counter in the database by construction.
+/// The caller is responsible for the `revision = revision + 1`; this function cannot bump it
+/// and emit an event about a bump that rolled back.
+async fn enqueue_programme_updated(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    programme_id: Uuid,
+) -> Result<(), Problem> {
+    let snapshot = sqlx::query_as::<_, (String, String, String, i32, Vec<String>, i32)>(
+        "SELECT p.slug,
+                p.name,
+                p.status,
+                p.revision,
+                COALESCE((SELECT array_agg(t.category_code ORDER BY t.category_code)
+                            FROM programme_entity_type t
+                           WHERE t.programme_id = p.id), '{}'::text[]),
+                COALESCE((SELECT max(v.version)
+                            FROM programme_policy_version v
+                           WHERE v.programme_id = p.id), 0)
+           FROM programme p
+          WHERE p.id = $1",
+    )
+    .bind(programme_id)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(internal)?;
+
+    outbox::enqueue(
+        transaction,
+        "core.programme.updated.v1",
+        &format!("programme:{programme_id}"),
+        serde_json::json!({
+            "programmeId": programme_id,
+            "slug": snapshot.0,
+            "name": snapshot.1,
+            "status": snapshot.2,
+            "revision": snapshot.3,
+            "entityTypeCodes": snapshot.4,
+            "policyVersion": snapshot.5,
+        }),
+    )
+    .await
+    .map_err(outbox_problem)?;
+
+    Ok(())
+}
+
 async fn load_programme(pool: &PgPool, programme_id: Uuid) -> Result<ProgrammeView, Problem> {
     let row = sqlx::query_as::<
         _,
@@ -1727,9 +1809,10 @@ async fn load_programme(pool: &PgPool, programme_id: Uuid) -> Result<ProgrammeVi
             Option<String>,
             Option<DateTime<Utc>>,
             Option<DateTime<Utc>>,
+            i32,
         ),
     >(
-        "SELECT id, slug, name, status, default_entity_type, published_at, archived_at
+        "SELECT id, slug, name, status, default_entity_type, published_at, archived_at, revision
            FROM programme WHERE id = $1",
     )
     .bind(programme_id)
@@ -1745,6 +1828,7 @@ async fn load_programme(pool: &PgPool, programme_id: Uuid) -> Result<ProgrammeVi
         status: row.3,
         default_entity_type: row.4,
         entity_types: load_entity_types(pool, programme_id).await?,
+        revision: row.7,
         published_at: row.5,
         archived_at: row.6,
     })

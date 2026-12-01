@@ -354,11 +354,16 @@ CREATE TABLE IF NOT EXISTS programme (
     name                text        NOT NULL,
     status              text        NOT NULL DEFAULT 'draft',
     default_entity_type text,
+    -- Bumped by every change to what a consumer caches about this programme — its
+    -- categories and its published policy — and carried on `core.programme.updated.v1`
+    -- so a consumer can tell a newer snapshot from a repeat (ADR-0025).
+    revision            integer     NOT NULL DEFAULT 1,
     created_at          timestamptz NOT NULL DEFAULT now(),
     updated_at          timestamptz NOT NULL DEFAULT now(),
     published_at        timestamptz,
     archived_at         timestamptz,
-    CONSTRAINT programme_status_known CHECK (status IN ('draft', 'active', 'archived'))
+    CONSTRAINT programme_status_known CHECK (status IN ('draft', 'active', 'archived')),
+    CONSTRAINT programme_revision_positive CHECK (revision > 0)
 );
 
 -- The category vocabulary: every code a programme may accept, and the one place a
@@ -672,6 +677,23 @@ BEGIN
     END IF;
 END
 $fk$;
+
+-- `programme.revision` is the counter `core.programme.updated.v1` carries (ADR-0025).
+-- A `CREATE TABLE IF NOT EXISTS` never reaches a database that already has the table, so
+-- the column arrives here too — and the constraint needs the guard, because Postgres has
+-- no `ADD CONSTRAINT IF NOT EXISTS`.
+ALTER TABLE programme ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1;
+
+DO $programme_revision$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'programme_revision_positive'
+    ) THEN
+        ALTER TABLE programme
+            ADD CONSTRAINT programme_revision_positive CHECK (revision > 0);
+    END IF;
+END
+$programme_revision$;
 
 -- ───────────────────────────────────────────────────────────────────────────────
 -- Refresh-token rotation history (X10)

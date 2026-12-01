@@ -155,6 +155,16 @@ RabbitMQ, no Kafka. The durable log is the outbox; consumers pull from it.
 - Event payloads are versioned schemas under `contracts/events/` (CloudEvents 1.0
   subset: `id`, `type`, `source`, `subject`, `time`, `datacontenttype`, `data`).
   Schema changes get the same review as API changes.
+- **A change to what a consumer caches is an event, and the event carries a revision**
+  ([ADR-0025](docs/decisions/0025-a-programme-change-is-one-event-with-a-revision.md)).
+  `core.programme.updated.v1` fires when a live programme's policy version or category
+  list changes — the two transitions that used to emit nothing — and carries the whole
+  snapshot plus `programme.revision`, which is bumped in the same transaction. Bump the
+  revision **when and only when the payload changes**: a bump without a payload difference
+  makes consumers replace an identical cache, and a payload field added without a bump means
+  they never replace it. Publishing a programme emits `programme.published.v1`, not this;
+  do not emit both for one act. The same reasoning is why `core.role.changed.v1` exists
+  rather than a TTL on every cached decision.
 - **Synchronous HTTP between services is not used to compose a user response.**
   A user request is served by exactly one service; if a screen needs two domains,
   the front end makes two calls.

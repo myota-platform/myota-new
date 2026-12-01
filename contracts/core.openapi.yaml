@@ -5171,6 +5171,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/EntityType'
+        revision:
+          type: integer
+          minimum: 1
+          description: >-
+            The programme's change counter, carried on `core.programme.updated.v1`. It
+            increases by exactly one each time something a consumer caches changes — a new
+            published policy version, or a replacement set of categories. A client that
+            holds a programme compares this with the `revision` in the next event rather
+            than re-fetching to find out whether anything moved.
         publishedAt:
           type: [string, 'null']
           format: date-time

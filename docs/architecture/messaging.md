@@ -343,9 +343,9 @@ logic, and a table would be a second place to keep in sync.
 
 | Consumer | Source | Event types |
 | --- | --- | --- |
-| `activity` | `core` | `account.created`, `account.closed`, `programme.published`, `programme.archived` |
+| `activity` | `core` | `account.created`, `account.closed`, `programme.published`, `programme.updated`, `programme.archived` |
 | `activity` | `geodata` | `entity.published`, `entity.retired` |
-| `geodata` | `core` | `programme.published`, `programme.archived`, `account.closed` |
+| `geodata` | `core` | `programme.published`, `programme.updated`, `programme.archived`, `account.closed` |
 | `core` | `geodata` | `import.completed` (admin notification) |
 | `core` | `activity` | `award.issued` (notification), `activation.closed` (optional) |
 | `geodata` | `core` | `role.changed` — drops any cached authorisation decision for the listed sessions |
@@ -354,6 +354,16 @@ logic, and a table would be a second place to keep in sync.
 `core.role.changed.v1` is the event that makes a cache safe to keep: it names the account
 and its open session ids, so a consumer that asked `/internal/authorize` once can drop the
 answer instead of waiting for its own TTL.
+
+`core.programme.updated.v1` is the same idea for a programme's inputs. `programme.published`
+says "this programme now accepts submissions"; `updated` says "the rules or the categories
+you cached have changed" and carries the whole snapshot plus a `revision` that increases by
+one per event, so a consumer replaces what it holds instead of merging a delta into a stale
+base. It fires on the two transitions that used to emit nothing — publishing a policy
+version and replacing a live programme's categories ([ADR-0025](../decisions/0025-a-programme-change-is-one-event-with-a-revision.md)).
+Publishing a programme emits `published`, not `updated`: the lifecycle transition already
+carries the categories, and a second event for the same act would make every consumer
+process it twice.
 
 Unsubscribed types are ignored by the puller and never become jobs.
 

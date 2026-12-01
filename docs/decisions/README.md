@@ -82,6 +82,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0022](0022-refresh-reuse-grace-and-admin-lifetimes.md) | A replayed refresh token is theft after 15 s; admin sessions are 2 h idle / 7 d absolute | accepted |
 | [0023](0023-totp-is-the-only-second-factor.md) | TOTP is the only second factor; the contract does not name passkeys until four preconditions hold | accepted |
 | [0024](0024-a-grant-narrows-its-role.md) | A grant narrows its role's scopes and cannot widen them; the three dead narrowing columns are removed | accepted |
+| [0025](0025-a-programme-change-is-one-event-with-a-revision.md) | A change to a programme's cached inputs is one event carrying a revision, not two events or none | accepted |
 
 ## Open items
 
@@ -118,6 +119,7 @@ the rule should link back. The mapping:
 | 0022 | §11 Email flows and sessions · a replayed refresh token is theft after the grace window |
 | 0023 | §11 Email flows and sessions · TOTP is the only second factor the contract offers |
 | 0024 | §2 Microservices · a grant narrows its role's scopes and can never widen them |
+| 0025 | §2 Microservices · a programme change is one event carrying a revision |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.
