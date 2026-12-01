@@ -1,0 +1,37 @@
+[package]
+name = "myota-storage"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "SigV4 signing and the S3 calls that presign a URL, shared by the services that store files."
+
+[dependencies]
+# The signature. Written here rather than pulling an SDK: a presigned URL is forty lines of
+# HMAC, and `sigv4.rs` has a test against AWS's published example, which is the only way to
+# know it is right without a bucket.
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+
+# Pinned exactly, matching `core` and `geodata`: uuids from 1.11 resolve transitive crates
+# that require Rust 1.89, and these crates' MSRV is 1.85.
+uuid = { version = "=1.10.0", features = ["v4", "serde"] }
+chrono = "0.4"
+thiserror = "2"
+
+# `blocking` is used inside `spawn_blocking` for the worker's download, where a synchronous
+# `Read` is what a streaming parser wants; the API uses the async client for multipart calls.
+reqwest = { version = "0.11", default-features = false, features = [
+    "json",
+    "blocking",
+    "rustls-tls",
+] }
+
+# Pinned exactly, and for the same reason `uuid` is: this crate's MSRV is 1.85, and the
+# current resolver picks `url` 2.5 → `idna` 1 → `icu` 2, which needs Rust 1.88. These two
+# lines hold the URL stack at the versions `apps/geodata` already builds against, so the
+# extraction changes no dependency of the service that had this code first. They are direct
+# dependencies only to constrain resolution; nothing here imports either.
+url = "=2.4.1"
+encoding_rs = "=0.8.35"

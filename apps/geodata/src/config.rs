@@ -174,6 +174,22 @@ impl Config {
 }
 
 impl StorageConfig {
+    /// The part of this that the shared client needs: where storage is and who we are.
+    ///
+    /// The bucket stays behind — the client is built with it, so a bucket name cannot arrive
+    /// with a request.
+    #[must_use]
+    pub fn settings(&self) -> myota_storage::Settings {
+        myota_storage::Settings {
+            endpoint: self.endpoint.clone(),
+            signing_endpoint: self.signing_endpoint.clone(),
+            region: self.region.clone(),
+            access_key: self.access_key.clone(),
+            secret_key: self.secret_key.clone(),
+            presign_ttl: self.presign_ttl,
+        }
+    }
+
     /// Reads the storage configuration.
     ///
     /// Returns `(None, None)` when nothing is configured, `(Some(..), None)` when it is

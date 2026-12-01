@@ -941,6 +941,7 @@ dependencies = [
  "http-body-util",
  "myota-limits",
  "myota-ops",
+ "myota-storage",
  "reqwest",
  "serde",
  "serde_json",
@@ -969,6 +970,21 @@ dependencies = [
  "sqlx",
  "thiserror",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "myota-storage"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "encoding_rs",
+ "hex",
+ "hmac",
+ "reqwest",
+ "sha2",
+ "thiserror",
+ "url",
  "uuid",
 ]
 

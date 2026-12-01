@@ -227,6 +227,13 @@ tools/           repo scripts: check_diagrams.py, contract composition
 - `libs/limits` holds numeric limits (upload size, batch size, page size) that are
   imported by both the contract generator and the validators, so the contract
   cannot disagree with enforcement.
+- `libs/storage` holds SigV4 signing and the S3 client — `presign`, multipart, and reads.
+  It exists because two services sign URLs (`geodata` for import uploads, `core` for
+  callsign evidence) and two copies of a signer is one copy too many: `sigv4.rs` carries the
+test that reproduces AWS's published example, and a copy that drifts is the copy nobody
+  re-verifies. A service's *key layout* stays with the service (`geodata::s3::source_key`);
+  a bucket is fixed when the client is built, so a bucket name can never arrive with a
+  request.
 
 ### CI is per-component, and sparse
 
@@ -236,8 +243,8 @@ images. Each component has its own workflow with its own `paths` filter:
 | Workflow | Paths it owns |
 | --- | --- |
 | `gateway.yml` | `apps/gateway/**`, `contracts/**`, `libs/ops/go/**`, `libs/limits/go/**` |
-| `core.yml` | `apps/core/**`, `contracts/**`, `libs/ops/rust/**`, `libs/limits/rust/**`, `deploy/myota/db/core/**` |
-| `geodata.yml` | `apps/geodata/**`, `contracts/**`, `libs/ops/rust/**`, `libs/limits/rust/**`, `deploy/myota/db/geo/**` |
+| `core.yml` | `apps/core/**`, `contracts/**`, `libs/ops/rust/**`, `libs/limits/rust/**`, `libs/storage/rust/**`, `deploy/myota/db/core/**` |
+| `geodata.yml` | `apps/geodata/**`, `contracts/**`, `libs/ops/rust/**`, `libs/limits/rust/**`, `libs/storage/rust/**`, `deploy/myota/db/geo/**` |
 | `activity.yml` | `apps/activity/**`, `contracts/**`, `libs/ops/go/**`, `libs/limits/go/**`, `deploy/myota/db/activity/**` |
 | `admin-web.yml` | `web/admin/**`, `libs/ui-tokens/**` |
 | `participant-web.yml` | `web/participant/**`, `libs/ui-tokens/**` |

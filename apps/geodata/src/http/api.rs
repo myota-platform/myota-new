@@ -173,7 +173,7 @@ async fn create_upload(
 
     let storage = state.storage()?;
     let session_id = Uuid::new_v4();
-    let object_key = crate::s3::Client::source_key(session_id);
+    let object_key = crate::s3::source_key(session_id);
     let upload_id = storage
         .create_multipart(&object_key)
         .await

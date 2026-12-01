@@ -71,6 +71,9 @@ reqwest = { version = "0.11", default-features = false, features = [
 
 # The transactional outbox and the job table, shared with `core` and `activity`.
 myota-ops = { path = "../../libs/ops/rust" }
+# SigV4 and the S3 client, shared with `core`, which presigns callsign evidence. This
+# service's own module keeps only the import key layout.
+myota-storage = { path = "../../libs/storage/rust" }
 myota-limits = { path = "../../libs/limits/rust" }
 
 tracing = "0.1"

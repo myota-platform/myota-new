@@ -60,10 +60,12 @@ impl Worker {
     /// Builds a worker over a pool.
     #[must_use]
     pub fn new(pool: PgPool, config: Arc<Config>) -> Self {
-        let storage = config
-            .storage
-            .as_ref()
-            .map(|storage| Arc::new(Storage::new(storage.clone())));
+        let storage = config.storage.as_ref().map(|storage| {
+            Arc::new(Storage::new(
+                storage.settings(),
+                storage.imports_bucket.clone(),
+            ))
+        });
         let catalogue = Arc::new(Catalogue::new(&config));
         let store = myota_ops::Store::new(pool.clone());
         Self {

@@ -50,10 +50,12 @@ impl AppState {
     /// Builds a state from its parts.
     #[must_use]
     pub fn new(pool: PgPool, config: Arc<Config>) -> Self {
-        let storage = config
-            .storage
-            .as_ref()
-            .map(|storage| Arc::new(s3::Client::new(storage.clone())));
+        let storage = config.storage.as_ref().map(|storage| {
+            Arc::new(s3::Client::new(
+                storage.settings(),
+                storage.imports_bucket.clone(),
+            ))
+        });
         let guard = Arc::new(Guard::new(&config));
         let catalogue = Arc::new(Catalogue::new(&config));
         let programmes = Arc::new(crate::programmes::Programmes::new(&config));

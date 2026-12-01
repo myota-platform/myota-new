@@ -1,28 +1,11 @@
-//! The S3 client: multipart upload sessions, presigned part URLs, and reads.
+//! The client: multipart upload sessions, presigned part URLs, and reads.
 //!
-//! ## Why this is hand-written
+//! One `Client` is one bucket and one credential pair. A service that stores files in two
+//! buckets builds two clients; nothing here takes a bucket per call, because a bucket name
+//! that arrives from a request is a bucket name an attacker chooses.
 //!
-//! The whole surface this service needs is five calls and one signature algorithm. An SDK
-//! for it would be fifteen crates, a credential-provider chain this service does not use,
-//! and a second copy of the SigV4 rules that `sigv4.rs` tests against AWS's published
-//! example. What is used instead is `sigv4.rs` for the signature and `reqwest` for the
-//! transport, so the only thing that can be wrong is the thing with a test.
-//!
-//! ## The two hosts
-//!
-//! Reads and multipart calls use the **in-cluster** endpoint: the bytes stay on the cluster
-//! network. Presigned URLs use the **public** endpoint, because a signature covers the
-//! `Host` it was minted for, and a browser cannot resolve
-//! `silo.silo.svc.cluster.local`. Getting this backwards fails as
-//! `403 SignatureDoesNotMatch`, which names nothing — see `object-storage.md`.
-//!
-//! ## Bytes never pass through the API
-//!
-//! The API mints a URL and the client uploads to storage directly. The one exception is
-//! completion, which streams the assembled object back through a SHA-256 to verify the
-//! checksum the client declared: a checksum nobody verified is a comment.
-
-pub mod sigv4;
+//! See the crate documentation for why the signer is hand-written and why reads use a
+//! different host from presigned URLs.
 
 use std::io::Read as _;
 use std::time::Duration;
@@ -30,8 +13,7 @@ use std::time::Duration;
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 
-use crate::config::StorageConfig;
-use sigv4::Credentials;
+use crate::sigv4::{self, Credentials};
 
 /// How many bytes to read at a time when hashing an object. 64 KiB is one block on most
 /// storage; larger buffers buy nothing and hold memory the worker could use for a batch.
@@ -63,10 +45,51 @@ pub enum StorageError {
     Read(String),
 }
 
+/// Where storage is and who we are, without saying which bucket.
+///
+/// Split from [`Client`] because a service usually has one of these and more than one
+/// bucket: `core` will presign evidence and read certificates with the same credential.
+#[derive(Clone)]
+pub struct Settings {
+    /// Server-side reads and writes. Never used to mint a URL.
+    pub endpoint: String,
+    /// Presigned URLs only: the browser must be able to reach it, and the signature covers
+    /// the host.
+    pub signing_endpoint: String,
+    /// `us-east-1`. Silo ignores it; SigV4 requires one, and a mismatch is a
+    /// `SignatureDoesNotMatch`.
+    pub region: String,
+    /// Access key id. A credential, so it arrives from the Secret.
+    pub access_key: String,
+    /// Secret access key. A credential.
+    pub secret_key: String,
+    /// How long a presigned URL stays valid. Fifteen minutes by default at the call site:
+    /// long enough for one part on a poor connection, short enough that a leaked URL is not
+    /// a standing grant.
+    pub presign_ttl: Duration,
+}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Neither key is printed. A log line that carries a credential is a credential in a
+        // log aggregator.
+        formatter
+            .debug_struct("Settings")
+            .field("endpoint", &self.endpoint)
+            .field("signing_endpoint", &self.signing_endpoint)
+            .field("region", &self.region)
+            .field("access_key", &"<redacted>")
+            .field("secret_key", &"<redacted>")
+            .field("presign_ttl", &self.presign_ttl)
+            .finish()
+    }
+}
+
 /// A client for one bucket, with one credential pair.
 #[derive(Clone)]
 pub struct Client {
-    config: StorageConfig,
+    settings: Settings,
+    bucket: String,
     credentials: Credentials,
     http: reqwest::Client,
 }
@@ -81,18 +104,18 @@ pub struct CompletedPart {
 }
 
 impl Client {
-    /// Builds a client from configuration.
+    /// Builds a client for one bucket from configuration.
     ///
     /// # Panics
     ///
     /// Never for a valid configuration; `reqwest` only fails a builder when TLS cannot be
     /// initialised, which is a broken image rather than a bad value.
     #[must_use]
-    pub fn new(config: StorageConfig) -> Self {
+    pub fn new(settings: Settings, bucket: impl Into<String>) -> Self {
         let credentials = Credentials {
-            access_key: config.access_key.clone(),
-            secret_key: config.secret_key.clone(),
-            region: config.region.clone(),
+            access_key: settings.access_key.clone(),
+            secret_key: settings.secret_key.clone(),
+            region: settings.region.clone(),
         };
         let http = reqwest::Client::builder()
             // One upload's worth of patience, not a request that hangs forever. A part is
@@ -101,42 +124,33 @@ impl Client {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            config,
+            settings,
+            bucket: bucket.into(),
             credentials,
             http,
         }
     }
 
-    /// The bucket imports live in.
+    /// The bucket this client writes to.
     #[must_use]
-    pub fn imports_bucket(&self) -> &str {
-        &self.config.imports_bucket
+    pub fn bucket(&self) -> &str {
+        &self.bucket
     }
 
     /// How long a presigned URL stays valid, for the response's `expiresAt`.
     #[must_use]
-    pub fn presign_ttl(&self) -> std::time::Duration {
-        self.config.presign_ttl
-    }
-
-    /// The key layout: `imports/<uploadId>/source`.
-    ///
-    /// Derived from an identifier, never from the client's filename — a filename in a key
-    /// brings path traversal, unicode disagreements between client and server, and personal
-    /// data in a URL that a proxy will log.
-    #[must_use]
-    pub fn source_key(upload_id: uuid::Uuid) -> String {
-        format!("imports/{upload_id}/source")
+    pub fn presign_ttl(&self) -> Duration {
+        self.settings.presign_ttl
     }
 
     /// Opens a multipart upload and returns its id.
     pub async fn create_multipart(&self, key: &str) -> Result<String, StorageError> {
-        let path = format!("/{}/{}", self.config.imports_bucket, key);
+        let path = format!("/{}/{}", self.bucket, key);
         let query = vec![("uploads".to_string(), String::new())];
         let response = self
             .send(
                 "POST",
-                &self.config.endpoint,
+                &self.settings.endpoint,
                 &path,
                 &query,
                 Vec::new(),
@@ -156,8 +170,8 @@ impl Client {
     /// part and one expiry, and editing any of them invalidates the signature.
     #[must_use]
     pub fn presign_part(&self, key: &str, upload_id: &str, part_number: i32) -> String {
-        let path = format!("/{}/{}", self.config.imports_bucket, key);
-        let host = host_of(&self.config.signing_endpoint);
+        let path = format!("/{}/{}", self.bucket, key);
+        let host = host_of(&self.settings.signing_endpoint);
         let query = vec![
             ("partNumber".to_string(), part_number.to_string()),
             ("uploadId".to_string(), upload_id.to_string()),
@@ -168,10 +182,10 @@ impl Client {
             &host,
             &path,
             query,
-            self.config.presign_ttl,
+            self.settings.presign_ttl,
             Utc::now(),
         );
-        format!("{}{path}?{}", self.config.signing_endpoint, signed.query)
+        format!("{}{path}?{}", self.settings.signing_endpoint, signed.query)
     }
 
     /// Completes a multipart upload with the parts the client reported.
@@ -181,7 +195,7 @@ impl Client {
         upload_id: &str,
         parts: &[CompletedPart],
     ) -> Result<(), StorageError> {
-        let path = format!("/{}/{}", self.config.imports_bucket, key);
+        let path = format!("/{}/{}", self.bucket, key);
         let query = vec![("uploadId".to_string(), upload_id.to_string())];
 
         let mut xml = String::from("<CompleteMultipartUpload>");
@@ -196,7 +210,7 @@ impl Client {
 
         self.send(
             "POST",
-            &self.config.endpoint,
+            &self.settings.endpoint,
             &path,
             &query,
             xml.into_bytes(),
@@ -210,11 +224,11 @@ impl Client {
     /// no-op on the server, and a failure here leaves an incomplete upload that the bucket's
     /// lifecycle rule expires.
     pub async fn abort_multipart(&self, key: &str, upload_id: &str) -> Result<(), StorageError> {
-        let path = format!("/{}/{}", self.config.imports_bucket, key);
+        let path = format!("/{}/{}", self.bucket, key);
         let query = vec![("uploadId".to_string(), upload_id.to_string())];
         self.send(
             "DELETE",
-            &self.config.endpoint,
+            &self.settings.endpoint,
             &path,
             &query,
             Vec::new(),
@@ -253,9 +267,9 @@ impl Client {
 
     /// Opens an object for streaming reads, from the in-cluster endpoint.
     pub fn get_blocking(&self, key: &str) -> Result<reqwest::blocking::Response, StorageError> {
-        let path = format!("/{}/{}", self.config.imports_bucket, key);
-        let url = format!("{}{path}", self.config.endpoint);
-        let host = host_of(&self.config.endpoint);
+        let path = format!("/{}/{}", self.bucket, key);
+        let url = format!("{}{path}", self.settings.endpoint);
+        let host = host_of(&self.settings.endpoint);
         let signed = sigv4::sign_headers(
             &self.credentials,
             &sigv4::Request {
@@ -405,30 +419,24 @@ fn trim_body(body: &str) -> String {
 mod tests {
     use super::*;
 
-    fn config() -> StorageConfig {
-        StorageConfig {
+    fn settings() -> Settings {
+        Settings {
             endpoint: "http://silo.silo.svc.cluster.local:9000".to_string(),
             signing_endpoint: "https://silo-api.spainip.es".to_string(),
             region: "us-east-1".to_string(),
-            imports_bucket: "myota-test-imports".to_string(),
             access_key: "key".to_string(),
             secret_key: "secret".to_string(),
             presign_ttl: Duration::from_secs(900),
         }
     }
 
-    #[test]
-    fn the_key_is_derived_from_the_identifier_and_nothing_else() {
-        let id = uuid::Uuid::nil();
-        assert_eq!(
-            Client::source_key(id),
-            "imports/00000000-0000-0000-0000-000000000000/source"
-        );
+    fn client() -> Client {
+        Client::new(settings(), "myota-test-imports")
     }
 
     #[test]
     fn a_presigned_part_names_the_bucket_the_key_and_the_part() {
-        let client = Client::new(config());
+        let client = client();
         let url = client.presign_part("imports/abc/source", "upload-1", 7);
         assert!(
             url.starts_with("https://silo-api.spainip.es/myota-test-imports/imports/abc/source?")
@@ -436,6 +444,23 @@ mod tests {
         assert!(url.contains("partNumber=7"));
         assert!(url.contains("uploadId=upload-1"));
         assert!(url.contains("X-Amz-Signature="));
+    }
+
+    /// The bucket is the client's, never a caller's: a bucket name that arrives with a
+    /// request is one an attacker chose.
+    #[test]
+    fn the_client_names_its_bucket_and_offers_no_way_to_change_it() {
+        let client = client();
+        assert_eq!(client.bucket(), "myota-test-imports");
+        assert_eq!(client.presign_ttl(), Duration::from_secs(900));
+    }
+
+    #[test]
+    fn the_settings_debug_does_not_print_the_keys() {
+        let rendered = format!("{:?}", settings());
+        assert!(!rendered.contains("key\""), "{rendered}");
+        assert!(!rendered.contains("secret\""), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
     }
 
     #[test]

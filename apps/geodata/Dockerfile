@@ -12,15 +12,16 @@ FROM rust:1.85-bookworm AS build
 
 WORKDIR /src
 
-# The crate depends on `libs/ops/rust` and `libs/limits/rust` by path, so the build keeps
-# the repository's layout rather than flattening the service: the paths in `Cargo.toml`
-# resolve to where the copies land.
+# The crate depends on `libs/ops/rust`, `libs/limits/rust` and `libs/storage/rust` by path,
+# so the build keeps the repository's layout rather than flattening the service: the paths in
+# `Cargo.toml` resolve to where the copies land.
 COPY apps/geodata/Cargo.toml apps/geodata/Cargo.lock ./apps/geodata/
 COPY apps/geodata/src ./apps/geodata/src
 # The contract is embedded with `include_str!`, so it is a build input, not a runtime file.
 COPY apps/geodata/assets ./apps/geodata/assets
 COPY libs/ops/rust ./libs/ops/rust
 COPY libs/limits/rust ./libs/limits/rust
+COPY libs/storage/rust ./libs/storage/rust
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/apps/geodata/target \
