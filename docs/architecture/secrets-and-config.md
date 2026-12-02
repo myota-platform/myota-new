@@ -197,6 +197,24 @@ paths Fleet reconciles, and a separate, deliberate step applies them. That is th
 point: an automated sync that can decrypt secrets is an automated sync that can
 leak them.
 
+### The ciphertexts were published once, and no longer are
+
+A missing `.helmignore` sent `deploy/myota/secrets/` into **thirteen public chart versions**
+(0.1.0 – 0.11.1) — the age-encrypted files, one recipient away from the plaintext. X20 records
+it. What was done, and what it means:
+
+- **The thirteen versions were deleted from GHCR on 2026-12-02**, each verified unpullable
+  afterwards (`not found`), and every one of the twenty remaining versions was pulled back and
+  found to contain no `secrets/` path. `deploy/myota/.helmignore` and the packaging check in
+  `.github/workflows/deploy.yml` are what keep it that way.
+- **Deletion is not recall.** Anyone who pulled those charts before the deletion — a CI runner,
+  a workstation, GHCR's own garbage-collection window — still holds the ciphertexts. They are
+  useless only to whoever does not have the age identity, so **the age recipient is still worth
+  rotating**, which is X32 (#69). It is cheap now and expensive after production exists.
+- **`.dockerignore` now excludes `deploy/`.** The images never contained the secrets — no
+  Dockerfile copies from that tree — but the build context is uploaded to the builder on every
+  build, and that was another place they did not need to go.
+
 ### Secret inventory
 
 Small and explicit. Every entry has an owner and a rotation path.

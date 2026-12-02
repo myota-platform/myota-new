@@ -485,6 +485,15 @@ specific binary; otherwise an already-downloaded build is discovered.
   databases with it, which `keepResources` and the Namespace's `keep` policy exist to prevent.
   `tools/check_fleet_bundles.py` fails when a bundle drops `atomic`; X30 carries the watchdog that
   would make the recovery automatic.
+- **A published artifact never carries a secret, and a leaked one is deleted, not ignored.**
+  `.helmignore` keeps `deploy/myota/secrets/` out of the chart and the `chart` job fails if a
+  `secrets/` path is packaged; `.dockerignore` keeps `deploy/` out of the image build context.
+  Thirteen chart versions (0.1.0–0.11.1) shipped the SOPS ciphertexts to a public registry before
+  that — all deleted from GHCR on 2026-12-02 and verified unpullable (X20). **Deletion is not
+  recall**: a copy pulled earlier still exists, so the age recipient is being rotated (**X32,
+  #69**). Do not re-publish a chart or image that contains `deploy/myota/secrets/`, do not
+  downgrade `.helmignore`, and treat "it is encrypted" as a reason to be careful rather than a
+  reason to be relaxed.
 - **The records bucket is backed up before production may issue a certificate**
   ([ADR-0020](docs/decisions/0020-backups-are-deferred-until-production.md)).
   `myota-prod-records` holds objects that cannot be regenerated — a certificate the

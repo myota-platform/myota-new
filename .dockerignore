@@ -10,6 +10,13 @@
 .git
 .github
 
+# `deploy/` holds the chart and, under `deploy/myota/secrets/`, the SOPS files for every
+# environment. No Dockerfile copies from it, and it used to be uploaded to the builder on every
+# build — the image never contained them, but the build context is still a place the ciphertexts
+# did not need to go (X20). A future Dockerfile that does need a file from `deploy/` has to say
+# so here, which is the check this line is for.
+deploy
+
 **/node_modules
 **/target
 **/bin
