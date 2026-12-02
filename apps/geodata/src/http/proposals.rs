@@ -281,7 +281,7 @@ fn page_response(rows: Vec<proposals::Proposal>, limit: i64) -> Response {
         items.truncate(limit as usize);
         items
             .last()
-            .map(|row| format!("{}:{}", row.created_at.to_rfc3339(), row.id))
+            .map(|row| crate::http::encode_cursor(row.created_at, row.id))
     } else {
         None
     };

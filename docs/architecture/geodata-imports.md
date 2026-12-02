@@ -280,6 +280,32 @@ catalogue (`GET /v1/categories`): an unknown or retired code marks the candidate
 `category.unknown`, because an entity whose category no programme accepts is an entity
 nobody can classify.
 
+## Scheduling: a row, a tick, and one job per slot
+
+A refresh is a row in `import_schedule`, not a timer in a container — a timer fires once per
+replica, resets on restart, and its silence is invisible.
+
+```mermaid
+flowchart LR
+    A[operator creates a schedule<br/>cron + programme] --> B[import_schedule row]
+    B --> C{worker tick<br/>every ≤30 s per replica}
+    C -->|slot due| D[INSERT ops.job<br/>kind=import.refresh, scheduled_for=slot<br/>ON CONFLICT DO NOTHING]
+    D --> E[last_run_at = slot]
+    C -->|slot taken by another replica| E
+    E --> F[import.refresh opens a run<br/>with no snapshot]
+    F --> G[worker fetches the remote source once<br/>and records the snapshot]
+```
+
+- **The slot is the key.** Two replicas ticking at once produce one job, and a replica that was down
+  fires the missed slot on its next tick rather than skipping the day.
+- **Only `wfs_geojson` and `arcgis` can be scheduled.** The run carries no snapshot; the worker
+  fetches the source itself (ADR-0027). A source read from an uploaded file is refused at creation.
+- **The cron parser's error is the API's refusal** — five fields, UTC, `*`, `n`, `a-b`, `a-b/n`,
+  `*/n` and lists. Six malformed forms are unit-tested with their own messages.
+- **Deleting a schedule touches no run.** What it fired is in `import_run`; the schedule is the
+  intent, not the record.
+- **Snapshots are listed per source**, newest first: the answer to "what did the last import load".
+
 ## Authoring: a place written, corrected and published by hand
 
 The importer is a bulk pipeline, not an editor. These seven operations are the editor, and each

@@ -23,8 +23,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use chrono::Utc;
 use serde_json::Value;
 use sqlx::PgPool;
+use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
 use crate::catalogue::Catalogue;
@@ -54,6 +56,9 @@ pub struct Worker {
     pub catalogue: Arc<Catalogue>,
     /// Jobs, leases and the outbox.
     pub store: myota_ops::Store,
+    /// When this replica last fired the schedule tick, as a unix second. Not correctness: the
+    /// unique slot index is; this only stops a query between every claim.
+    last_tick: Arc<std::sync::atomic::AtomicI64>,
 }
 
 impl Worker {
@@ -74,6 +79,7 @@ impl Worker {
             storage,
             catalogue,
             store,
+            last_tick: Arc::new(std::sync::atomic::AtomicI64::new(0)),
         }
     }
 
@@ -210,6 +216,9 @@ impl Worker {
     /// `run` is this in a loop; tests call it directly, so an integration test exercises the
     /// same claim, dispatch and completion path the deployment does.
     pub async fn run_once(&self) -> bool {
+        // The schedule tick, driven here rather than by a timer in the container: a test can
+        // call this and watch a schedule fire, and a replica that was down catches up.
+        self.tick_schedules().await;
         match self.store.claim(CONCURRENCY).await {
             Ok(jobs) if jobs.is_empty() => false,
             Ok(jobs) => {
@@ -229,6 +238,7 @@ impl Worker {
     pub async fn run(self) {
         tracing::info!("worker: claiming jobs");
         loop {
+            self.tick_schedules().await;
             match self.store.claim(CONCURRENCY).await {
                 Ok(jobs) if jobs.is_empty() => {
                     tokio::time::sleep(std::time::Duration::from_secs(IDLE_WAIT_SECONDS)).await;
@@ -249,11 +259,74 @@ impl Worker {
         }
     }
 
+    /// Fires any due schedule, at most once every half minute.
+    ///
+    /// The throttle is per replica and not a correctness mechanism: two replicas firing the
+    /// same slot is already handled by `ops.job`'s unique `(kind, scheduled_for)` index. It
+    /// exists so a burst of jobs does not re-query the schedule table between every claim.
+    async fn tick_schedules(&self) {
+        let now = Utc::now().timestamp();
+        let last = self.last_tick.load(Ordering::Relaxed);
+        if now - last < 30 {
+            return;
+        }
+        if self
+            .last_tick
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        match crate::schedules::tick(&self.pool, Utc::now()).await {
+            Ok(ticked) if ticked.fired > 0 => {
+                tracing::info!(
+                    considered = ticked.considered,
+                    fired = ticked.fired,
+                    "worker: schedules fired"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::error!(%error, "worker: the schedule tick failed"),
+        }
+    }
+
+    /// `import.refresh`: a schedule fired, so open a run for its source.
+    ///
+    /// The run carries **no snapshot**: the worker fetches a remote source itself, once, and
+    /// records what it fetched (ADR-0027). A source that arrives by upload cannot be refreshed
+    /// this way, and the API refuses to create such a schedule rather than letting this fail
+    /// every night.
+    async fn refresh(&self, job: &myota_ops::Job) -> Result<(), WorkerError> {
+        let source_id: Uuid = job
+            .payload
+            .get("sourceId")
+            .and_then(|value| value.as_str())
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| WorkerError::Domain("the job names no source".to_string()))?;
+        let programme_id: Uuid = job
+            .payload
+            .get("programmeId")
+            .and_then(|value| value.as_str())
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| WorkerError::Domain("the job names no programme".to_string()))?;
+
+        // `create_run` writes the `import.preprocess` job in the same transaction as the run,
+        // and refuses a source that is read from an uploaded file — which the API also refuses
+        // when the schedule is created, so reaching that refusal here means a row was edited in
+        // SQL.
+        let run = crate::imports::create_run(&self.pool, source_id, programme_id, None)
+            .await
+            .map_err(|problem| WorkerError::Domain(problem.detail))?;
+        tracing::info!(run = %run.id, %source_id, "worker: a schedule opened a run");
+        Ok(())
+    }
+
     /// Runs one job and records its outcome.
     async fn execute(&self, job: myota_ops::Job) {
         let outcome = match job.kind.as_str() {
             "import.preprocess" => self.preprocess(&job).await,
             "import.publish" => self.publish(&job).await,
+            "import.refresh" => self.refresh(&job).await,
             other => {
                 tracing::warn!(kind = %other, "worker: no handler for this job kind");
                 Ok(())

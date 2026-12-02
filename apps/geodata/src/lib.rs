@@ -36,6 +36,7 @@ pub mod processing;
 pub mod programmes;
 pub mod proposals;
 pub mod s3;
+pub mod schedules;
 pub mod worker;
 
 /// The service name, used in logs and in the status line.

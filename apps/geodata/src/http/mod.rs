@@ -270,13 +270,23 @@ pub(crate) fn cursor_pair(
 }
 
 /// Encodes a keyset cursor. `rsplit_once` on decode: a timestamp holds colons.
+///
+/// The timestamp is written with `Z` rather than `+00:00`, and that is not cosmetic: a `+` in a
+/// query string decodes to a space, so a client that passed the cursor back verbatim — which is
+/// what a cursor is for — would hand the service an unparseable time and silently receive the
+/// first page again. `SecondsFormat::Secs` also drops the sub-second digits a cursor does not
+/// need.
 pub(crate) fn encode_cursor(at: chrono::DateTime<chrono::Utc>, id: uuid::Uuid) -> String {
-    format!("{}:{id}", at.to_rfc3339())
+    format!(
+        "{}:{id}",
+        at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Timelike;
 
     #[test]
     fn a_cursor_round_trips_even_though_a_timestamp_holds_colons() {
@@ -284,8 +294,24 @@ mod tests {
         let id = uuid::Uuid::new_v4();
         let cursor = encode_cursor(at, id);
         let (decoded_at, decoded_id) = cursor_pair(Some(&cursor));
-        assert_eq!(decoded_at, Some(at));
+        // Seconds, deliberately: the cursor carries second precision, because a keyset page is
+        // ordered by `(created_at, id)` and the id decides inside a second. Truncating here is
+        // what the encoding does, and a test asserting the nanoseconds back would be asserting
+        // that the encoder does something else.
+        let truncated = at
+            .with_nanosecond(0)
+            .expect("a timestamp truncates to its second");
+        assert_eq!(decoded_at, Some(truncated));
         assert_eq!(decoded_id, Some(id));
+    }
+
+    #[test]
+    fn a_cursor_carries_no_plus_sign_that_a_query_string_would_eat() {
+        // `+00:00` in a query string decodes to a space, so a client passing the cursor back
+        // verbatim got the first page again — silently. The cursor is `Z`-suffixed instead.
+        let cursor = encode_cursor(chrono::Utc::now(), uuid::Uuid::nil());
+        assert!(!cursor.contains('+'), "{cursor}");
+        assert!(cursor.contains('Z'), "{cursor}");
     }
 
     #[test]

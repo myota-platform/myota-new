@@ -170,7 +170,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
                     containerInstance gateway
                     containerInstance core
                     coreWorker = containerInstance core "worker" "Sends the mail api queued: claims notification.send, renders the template, records the attempt."
-                    containerInstance geodata
+                    geodataWorker = containerInstance geodata "Runs imports and, on every tick, turns a due `import_schedule` row into one `import.refresh` job — the slot is claimed through ops.job's unique (kind, scheduled_for) index, so several replicas produce one job."
                     containerInstance activity
                     containerInstance adminWeb
                     containerInstance participantWeb

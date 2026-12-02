@@ -10,7 +10,7 @@
 //! at.
 
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -22,6 +22,8 @@ use super::{
     SCOPE_IMPORT,
 };
 use crate::problem::{Problem, ProblemType};
+use chrono::{DateTime, Utc};
+use serde_json::{json, Value};
 
 /// The adapters `source.adapter` may name.
 const ADAPTERS: [&str; 4] = ["PARKSERVE_US", "OSM", "GOVERNMENT_GIS", "MANUAL"];
@@ -44,6 +46,18 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/v1/admin/sources/{source_id}",
             axum::routing::patch(update_source),
+        )
+        .route(
+            "/v1/admin/sources/{source_id}/schedules",
+            get(list_schedules).post(create_schedule),
+        )
+        .route(
+            "/v1/admin/sources/{source_id}/schedules/{schedule_id}",
+            axum::routing::patch(update_schedule).delete(delete_schedule),
+        )
+        .route(
+            "/v1/admin/sources/{source_id}/snapshots",
+            get(list_snapshots),
         )
 }
 
@@ -373,4 +387,281 @@ fn internal(error: sqlx::Error) -> Problem {
         ProblemType::Internal,
         "The service could not complete the request.",
     )
+}
+
+// ── schedules and snapshots (A19) ─────────────────────────────────────────────
+
+/// What a schedule looks like to a client.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleView {
+    id: Uuid,
+    cron: String,
+    enabled: bool,
+    last_run_at: Option<DateTime<Utc>>,
+}
+
+/// `POST …/schedules`
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleCreate {
+    cron: String,
+    #[serde(default = "enabled_by_default")]
+    enabled: bool,
+    programme_id: Option<Uuid>,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+/// `PATCH …/schedules/{scheduleId}`
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleUpdate {
+    cron: Option<String>,
+    enabled: Option<bool>,
+}
+
+/// `GET …/schedules`
+async fn list_schedules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(source_id): Path<Uuid>,
+) -> Result<Response, Problem> {
+    require(&state, &headers, SCOPE_IMPORT, None).await?;
+    require_source(&state, source_id).await?;
+
+    let rows = sqlx::query_as::<_, (Uuid, String, bool, Option<DateTime<Utc>>)>(
+        "SELECT id, cron, enabled, last_run_at FROM import_schedule
+          WHERE source_id = $1 ORDER BY created_at",
+    )
+    .bind(source_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    Ok(Json(json!({
+        "items": rows
+            .into_iter()
+            .map(|(id, cron, enabled, last_run_at)| ScheduleView { id, cron, enabled, last_run_at })
+            .collect::<Vec<_>>(),
+        "nextCursor": null,
+    }))
+    .into_response())
+}
+
+/// `POST …/schedules`
+///
+/// The cron is parsed **by the parser the worker uses**, and its own error is the refusal: two
+/// parsers disagree eventually, and the disagreement would be a schedule the API accepted and the
+/// tick skipped.
+async fn create_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(source_id): Path<Uuid>,
+    body: Result<Json<ScheduleCreate>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    require(&state, &headers, SCOPE_IMPORT, None).await?;
+    let Json(body) = body.map_err(body_problem)?;
+    let format = require_source(&state, source_id).await?;
+
+    if !crate::schedules::REFRESHABLE_FORMATS.contains(&format.as_str()) {
+        return Err(Problem::new(
+            ProblemType::ValidationFailed,
+            format!(
+                "This source is {format}, which is read from an uploaded file: there are no \
+                 bytes for a schedule to fetch. Scheduling is for a remote source \
+                 (wfs_geojson or arcgis), which the worker fetches itself."
+            ),
+        ));
+    }
+    let programme_id = body.programme_id.ok_or_else(|| {
+        Problem::new(
+            ProblemType::ValidationFailed,
+            "A schedule names the programme its runs belong to in `programmeId`: a run with no \
+             programme cannot categorise what it imports.",
+        )
+    })?;
+    crate::schedules::Cron::parse(&body.cron)
+        .map_err(|error| Problem::new(ProblemType::ValidationFailed, error))?;
+
+    let id = Uuid::new_v4();
+    let inserted = sqlx::query(
+        "INSERT INTO import_schedule (id, source_id, programme_id, cron, enabled)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(source_id)
+    .bind(programme_id)
+    .bind(body.cron.trim())
+    .bind(body.enabled)
+    .execute(&state.pool)
+    .await;
+
+    if let Err(error) = inserted {
+        if matches!(&error, sqlx::Error::Database(database) if database.code().as_deref() == Some("23505"))
+        {
+            return Err(Problem::new(
+                ProblemType::Conflict,
+                "That source already has a schedule with that cron expression.",
+            ));
+        }
+        return Err(internal(error));
+    }
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": id,
+            "cron": body.cron.trim(),
+            "enabled": body.enabled,
+            "lastRunAt": null,
+        })),
+    )
+        .into_response())
+}
+
+/// `PATCH …/schedules/{scheduleId}`
+async fn update_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((source_id, schedule_id)): Path<(Uuid, Uuid)>,
+    body: Result<Json<ScheduleUpdate>, axum::extract::rejection::JsonRejection>,
+) -> Result<Response, Problem> {
+    require(&state, &headers, SCOPE_IMPORT, None).await?;
+    let Json(body) = body.map_err(body_problem)?;
+    if let Some(cron) = &body.cron {
+        crate::schedules::Cron::parse(cron)
+            .map_err(|error| Problem::new(ProblemType::ValidationFailed, error))?;
+    }
+
+    let row = sqlx::query_as::<_, (Uuid, String, bool, Option<DateTime<Utc>>)>(
+        "UPDATE import_schedule
+            SET cron = COALESCE($3, cron),
+                enabled = COALESCE($4, enabled),
+                updated_at = now()
+          WHERE id = $1 AND source_id = $2
+          RETURNING id, cron, enabled, last_run_at",
+    )
+    .bind(schedule_id)
+    .bind(source_id)
+    .bind(body.cron.as_deref().map(str::trim))
+    .bind(body.enabled)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| {
+        Problem::new(
+            ProblemType::NotFound,
+            "No schedule with that id on that source.",
+        )
+    })?;
+
+    Ok(Json(json!({
+        "id": row.0,
+        "cron": row.1,
+        "enabled": row.2,
+        "lastRunAt": row.3,
+    }))
+    .into_response())
+}
+
+/// `DELETE …/schedules/{scheduleId}`
+///
+/// Deleting a schedule touches no run: the history of what a schedule fired is in `import_run`,
+/// and removing the schedule is removing the intent, not the record.
+async fn delete_schedule(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((source_id, schedule_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, Problem> {
+    require(&state, &headers, SCOPE_IMPORT, None).await?;
+    let deleted = sqlx::query("DELETE FROM import_schedule WHERE id = $1 AND source_id = $2")
+        .bind(schedule_id)
+        .bind(source_id)
+        .execute(&state.pool)
+        .await
+        .map_err(internal)?;
+    if deleted.rows_affected() == 0 {
+        return Err(Problem::new(
+            ProblemType::NotFound,
+            "No schedule with that id on that source.",
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET …/snapshots`
+///
+/// The answer to "what did the last import actually load, and when" — the question behind every
+/// "why is this summit missing".
+async fn list_snapshots(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(source_id): Path<Uuid>,
+    Query(query): Query<PageQuery>,
+) -> Result<Response, Problem> {
+    require(&state, &headers, SCOPE_IMPORT, None).await?;
+    require_source(&state, source_id).await?;
+
+    let limit = page_limit(&query);
+    let (after, after_id) = cursor_pair(query.cursor.as_deref());
+
+    let rows = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            String,
+            Option<i32>,
+            Option<DateTime<Utc>>,
+            DateTime<Utc>,
+        ),
+    >(
+        "SELECT id, checksum, feature_count, retrieved_at, created_at
+           FROM source_snapshot
+          WHERE source_id = $1
+            AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+          ORDER BY created_at DESC, id DESC
+          LIMIT $4",
+    )
+    .bind(source_id)
+    .bind(after)
+    .bind(after_id)
+    .bind(limit + 1)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    let mut items: Vec<Value> = rows
+        .iter()
+        .map(|(id, checksum, feature_count, retrieved_at, created_at)| {
+            json!({
+                "id": id,
+                "checksum": checksum,
+                "featureCount": feature_count.unwrap_or(0),
+                "retrievedAt": retrieved_at.unwrap_or(*created_at),
+            })
+        })
+        .collect();
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        rows.get(limit as usize - 1)
+            .map(|row| encode_cursor(row.4, row.0))
+    } else {
+        None
+    };
+
+    Ok(Json(json!({ "items": items, "nextCursor": next_cursor })).into_response())
+}
+
+/// The source's format, or `404` — every one of these routes is about a source that must exist.
+async fn require_source(state: &AppState, source_id: Uuid) -> Result<String, Problem> {
+    let format: Option<String> =
+        sqlx::query_scalar("SELECT default_format FROM source WHERE id = $1")
+            .bind(source_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(internal)?;
+    format.ok_or_else(|| Problem::new(ProblemType::NotFound, "No source with that id."))
 }

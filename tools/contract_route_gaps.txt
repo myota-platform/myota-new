@@ -29,11 +29,6 @@ core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what th
 
 ## geodata
 
-geodata GET /v1/admin/sources/{}/schedules # A19 · `import_schedule` has no API
-geodata POST /v1/admin/sources/{}/schedules # A19 · an import cannot be scheduled from the console
-geodata PATCH /v1/admin/sources/{}/schedules/{} # A19 · nor rescheduled
-geodata DELETE /v1/admin/sources/{}/schedules/{} # A19 · nor cancelled
-geodata GET /v1/admin/sources/{}/snapshots # A19 · `source_snapshot` is written by the importer and listed nowhere
 
 ## activity
 

@@ -1465,6 +1465,21 @@ mechanisms rather than intentions.
   and minted a presigned `PUT` for the **content** bucket (not `imports`: an attachment lives as
   long as its entity), with the key `entities/<entityId>/<attachmentId>` — derived from ids, never
   from a client's filename. Deleting removes the row first and the object best-effort.
+- **A schedule is a row and a tick, not a timer in a container** ([ADR-0034](docs/decisions/0034-a-schedule-is-a-row-and-a-tick.md)).
+  `import_schedule` holds the cron; `schedules::tick` (called by the worker, at most every 30 s per
+  replica) claims a due slot by inserting an `ops.job` with `scheduled_for` and `ON CONFLICT DO
+  NOTHING` — the partial unique index `job_scheduled_slot` is what makes two replicas produce one
+  job. `last_run_at` moves even for the replica that lost the race, or it retries the slot forever.
+  The cron parser is ours (`apps/geodata/src/schedules.rs`), and **its error is the API's
+  refusal** — do not swap in a crate whose message is "expected 5 fields" where an operator needs
+  "you sent four".
+- **Only a remote source can be scheduled** (`wfs_geojson`, `arcgis`). The run a tick opens carries
+  no snapshot because the worker fetches the source itself (ADR-0027); a file that arrives by upload
+  has no bytes for a timer to fetch, and a schedule that fires a failing job every night is worse
+  than one that cannot be created. A schedule must name a programme.
+- **A keyset cursor is written with `Z`, never `+00:00`.** A `+` in a query string decodes to a
+  space, so a client that passed the cursor back verbatim received the first page again — silently.
+  Use `encode_cursor`; do not hand-roll `format!("{}:{}", timestamp, id)`.
 - **`entity_provenance.kind` is the first thing the row says.** `import` names the snapshot and
   the feature, `proposal` names the proposal, `manual` names neither, and a `CHECK` ties each
   kind to the columns it must carry. A provenance row that names a snapshot for a place nobody

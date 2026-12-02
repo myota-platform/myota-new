@@ -91,6 +91,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0031](0031-the-administration-reads-split-their-scopes.md) | Reading the notification ledger is `audit.read`; changing mail delivery is `identity.admins.manage`; a redrive cannot reset the attempt ceiling | accepted |
 | [0032](0032-a-participant-proposes-and-the-place-arrives-in-draft.md) | A participant proposes; approving is the transaction that applies it; and a place accepted from a proposal arrives `draft` | accepted |
 | [0033](0033-a-place-can-be-written-corrected-and-published-by-hand.md) | A place can be written, corrected and published by hand; the write needs `geodata.import`, publication needs `geodata.review`, and an attachment lives in the content bucket | accepted |
+| [0034](0034-a-schedule-is-a-row-and-a-tick.md) | A schedule is a row and a tick in the worker, claiming a slot through `ops.job`; only a remote source can be scheduled | accepted |
 
 ## Open items
 
@@ -136,6 +137,7 @@ the rule should link back. The mapping:
 | 0031 | §11 Email flows · the ledger is readable and a redrive cannot reset the ceiling |
 | 0032 | §19 An import is staged · a participant proposes and the place arrives in draft |
 | 0033 | §19 An import is staged · a place can be written and published by hand |
+| 0034 | §19 An import is staged · a schedule is a row and a tick |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

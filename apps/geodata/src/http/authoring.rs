@@ -663,7 +663,7 @@ async fn read_history(
     let next_cursor = if items.len() as i64 > limit {
         items.truncate(limit as usize);
         rows.get(limit as usize - 1)
-            .map(|row| format!("{}:{}", row.5.to_rfc3339(), row.0))
+            .map(|row| crate::http::encode_cursor(row.5, row.0))
     } else {
         None
     };
