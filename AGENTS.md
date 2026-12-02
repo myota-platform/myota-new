@@ -523,9 +523,13 @@ specific binary; otherwise an already-downloaded build is discovered.
   ([ADR-0030](docs/decisions/0030-the-age-recipient-is-rotated-before-production.md)).
   Thirteen public chart versions shipped `deploy/myota/secrets/` and were deleted from GHCR on
   2026-12-02 (X20) — deletion removes the retrieval path, not the copies. The rotation was
-  **deferred by the operator** because the identity is held off this host and the recipient is
-  shared with `infra`, `bminfo` and `spainip-k3s`; it is accepted until production exists and
-  **must be complete before `deploy/fleet/myota/values.yaml` is added**.
+  **deferred by the operator, twice** (2026-12-02, reaffirmed with the blast radius measured), and
+  what is deferred is a choice about the **shared** recipient: `myota` (7 files) and `bminfo`
+  (7 files) hold ciphertexts under it, `infra` names it with no files, `spainip-k3s` still carries
+  `REPLACE_WITH_AGE_PUBLIC_KEY`. The deferral is **not** a technical block — the cluster's live
+  Secrets can be re-encrypted to a new recipient without the old key
+  (`docs/architecture/secrets-and-config.md`, *re-encrypt from the cluster*) — it is accepted until
+  production exists and **must be complete before `deploy/fleet/myota/values.yaml` is added**.
   `tools/check_secret_rotation_gate.py` runs in `make checks-static` and fails the build the moment
   a production bundle appears while `deploy/.sops.yaml` still names
   `age1cvpkdlz…` — the recipient that was inside versions 0.1.0–0.11.1. Do not delete that check

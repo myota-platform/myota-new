@@ -211,16 +211,24 @@ it. What was done, and what it means:
   a workstation, GHCR's own garbage-collection window — still holds the ciphertexts. They are
   useless only to whoever does not have the age identity, so **the age recipient must be
   rotated**, which is X32 (#69). It is cheap now and expensive after production exists.
-- **The rotation is deferred, by decision, until just before production** (ADR-0030). Two facts
-  forced the deferral rather than a preference:
+- **The rotation is deferred, by decision, until just before production** (ADR-0030). What is
+  deferred is a choice about the **shared** recipient, not an impossibility:
   - the private half of `age1cvpkdlz…` is not on this host — `~/.config/sops/age/` does not exist
-    and `sops -d` fails — so no tool here can re-wrap the files;
-  - the recipient is the cluster's shared identity, also used by `infra`, `bminfo` and
-    `spainip-k3s`, so rotating it is a cross-repository act, not a myota edit.
+    and `sops -d` fails — so `sops updatekeys` cannot run here;
+  - the recipient is the cluster's shared identity, and the blast radius measured on 2026-12-02 is
+    **two repositories**: `myota` (7 files) and `bminfo` (7 files). `infra` names it but holds no
+    encrypted file, and `spainip-k3s/repo/.sops.yaml` still says `REPLACE_WITH_AGE_PUBLIC_KEY`.
+    Rotating for myota alone splits one cluster key into two; rotating for both edits a repository
+    this project does not own.
+  - **The old key is not actually required to rotate myota.** Every ciphertext has a live
+    counterpart in the cluster, so the plaintexts can be re-encrypted to a new recipient without
+    decrypting anything (`re-encrypt from the cluster`, below). Rotating needs no identity on this
+    host; it needs the operator's decision to split the shared key.
   The risk the deferral accepts, stated in full: a copy of a deleted chart **and** the age key.
-  Neither has been shown to leak. `tools/check_secret_rotation_gate.py` (in `make checks-static`, and in the `deploy`
-  workflow, which runs on `deploy/fleet/**`) fails the build the moment `deploy/fleet/myota/values.yaml` exists while `.sops.yaml` still names
-  the leaked recipient, so the deferral expires on its own rather than on someone's memory.
+  Neither has been shown to leak. `tools/check_secret_rotation_gate.py` (in `make checks-static`,
+  and in the `deploy` workflow, which runs on `deploy/fleet/**`) fails the build the moment
+  `deploy/fleet/myota/values.yaml` exists while `.sops.yaml` still names the leaked recipient, so
+  the deferral expires on its own rather than on someone's memory.
 
 ### Rotating the recipient, when it is time
 
@@ -241,6 +249,42 @@ done
 
 # 5. after a soak (about a week), destroy the old identity offline and record the date below
 ```
+
+`updatekeys` re-wraps each file's existing data key, so it needs the old identity. When that
+identity is not on the machine — the situation on 2026-12-02 — the path is to **re-encrypt from
+the cluster**, which needs no old key at all:
+
+```sh
+# A recipient and an identity that never existed in the repository.
+age-keygen -o ~/.config/sops/age/myota-2026.txt
+recipient=$(age-keygen -y ~/.config/sops/age/myota-2026.txt)
+
+# For each Secret: read the running plaintext, strip the fields kubectl adds, and write it
+# back encrypted to the new recipient. Nothing is decrypted, because nothing here is encrypted.
+for pair in myota-test:myota-core-db-credentials myota-test:myota-geo-db-credentials \
+            myota-test:myota-activity-db-credentials myota-test:myota-core-signing \
+            myota-test:myota-core-service-clients myota-test:s3-credentials \
+            myota:s3-credentials; do
+  ns=${pair%%:*}; name=${pair##*:}
+  kubectl -n "$ns" get secret "$name" -o json \
+    | jq 'del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp,
+             .metadata.managedFields, .metadata.ownerReferences,
+             .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"])' \
+    | sops --encrypt --input-type json --output-type yaml --age "$recipient" \
+           --encrypted-regex '^(data|stringData)$' /dev/stdin \
+    > "deploy/myota/secrets/reencrypted-${ns}-${name}.sops.yaml"
+done
+```
+
+`--input-type json` is not optional: without it sops reads `/dev/stdin` as the **binary** store,
+encrypts the whole document into one blob, and writes a file with a `data` field and no `kind` —
+which `kubectl` refuses. With it, the output is the same shape as the committed files: `kind`,
+`metadata` and `type` readable, `data` encrypted, one `sops.age` entry per recipient.
+
+This captures **what is running**, which is the operative truth, rather than what a file last said.
+The trade to accept: a Secret that exists only in a file — the production DB credentials, before
+production exists — cannot be recovered this way and must keep the old recipient until the operator
+holds the key. That is why ADR-0030 defers rather than rotates from here.
 
 Record here, when it happens: **rotation completed YYYY-MM-DD; old identity destroyed
 YYYY-MM-DD; soak ended YYYY-MM-DD.** Until this line carries dates, X32 is open and the gate is

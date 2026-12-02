@@ -3,7 +3,8 @@
 **Status:** accepted · 2026-12-02
 **Provenance:** directed — the user chose option **C** of three presented while working X32
 (#69): defer the rotation, record the accepted risk, and bind the deferral to production
-landing rather than to anyone's memory.
+landing rather than to anyone's memory. **Reaffirmed** on 2026-12-02, when the choice was put
+again with four options and the blast radius measured rather than quoted; see *Corrections*.
 
 ## Context
 
@@ -22,12 +23,22 @@ Rotation was attempted and could not be performed here, for two concrete reasons
 1. **The identity is not on this machine.** `~/.config/sops/age/` does not exist and
    `sops -d deploy/myota/secrets/core.sops.yaml` fails. The private half lives on the operator's
    machine and in a password-manager record; no tool on this host can re-wrap the files.
-2. **The recipient is shared.** `age1cvpkdlz2uysxef3vf4q4zca9trcjdcy3u2dfmy4wfaeqssnsxalqp5u9h2`
-   is the cluster's existing age key, used by `infra`, `bminfo` and `spainip-k3s` as well.
-   `deploy/.sops.yaml` says so on purpose: *"one cluster, one recipient, or an operator ends up
-   holding two keys and remembering which file needs which."* Rotating it for myota alone is a
-   deliberate departure from that rule; rotating it for all four is four repositories' worth of
-   re-encryption, and nothing suggests the key itself is compromised.
+2. **The recipient is shared, though by less than the policy comment claims.**
+   `age1cvpkdlz2uysxef3vf4q4zca9trcjdcy3u2dfmy4wfaeqssnsxalqp5u9h2` is the cluster's existing age
+   key. Measured on 2026-12-02 rather than read off the comment in `deploy/.sops.yaml`:
+
+   | Repository | Encrypted files | Policy names the key |
+   | --- | --- | --- |
+   | `myota-new` | 7 (`deploy/myota/secrets/`) | yes |
+   | `bminfo` | 7 (`gitops/production/**`) | yes |
+   | `infra` | none | yes |
+   | `spainip-k3s` | none | no — `repo/.sops.yaml` still says `REPLACE_WITH_AGE_PUBLIC_KEY` |
+
+   So the real blast radius is **two repositories and fourteen files**, not four. `deploy/.sops.yaml`
+   keeps one recipient on purpose: *"one cluster, one recipient, or an operator ends up holding two
+   keys and remembering which file needs which."* Rotating for myota alone is a deliberate departure
+   from that rule; rotating for both is a change to a repository that is not myota. Nothing suggests
+   the key itself is compromised.
 
 What the exposure actually requires, stated plainly: an attacker needs **both** a copy of a chart
 pulled before 2026-12-02 **and** the age identity. Neither the repository nor the registry holds
@@ -63,16 +74,39 @@ remembers.**
 
 ## Alternatives
 
-- **A: rotate myota alone, now.** Re-encrypt the seven files to a new key from the values the
-  cluster is running, change `deploy/.sops.yaml`, re-apply. Rejected at the operator's direction —
-  it needs the identity this host does not have, and it splits one cluster key into two, which is
-  the exact cost `deploy/.sops.yaml` was written to avoid.
-- **B: rotate the shared cluster identity for all four repositories.** The right blast radius if
-  the key were suspect; it is not, and it would make a myota issue a four-repository change with
-  its own risk of locking an operator out of `bminfo` or `spainip-k3s`.
-- **C: defer, record, and gate on production (chosen).** No other repository is touched, the
-  residual risk is written down with its precondition, and the gate makes the deferral expire on
-  its own.
+- **A: rotate myota alone, now.** Re-encrypt the seven files to a new key, change
+  `deploy/.sops.yaml`, re-apply. **Rejected at the operator's direction.** Its stated obstacle was
+  that the old identity is not on this host — but *Corrections* below records that this obstacle
+  does not actually apply: the plaintext can be read from the running cluster. What remains is the
+  real cost: it splits one cluster key into two, which is what `deploy/.sops.yaml` exists to avoid.
+- **B: rotate the shared cluster identity.** The right blast radius if the key were suspect; it is
+  not, and it means changing `bminfo` — a repository this issue does not own — with its own risk of
+  locking an operator out of that deployment.
+- **C: defer, record, and gate on production (chosen, twice).** No other repository is touched, the
+  residual risk is written down with its precondition, and the gate makes the deferral expire on its
+  own.
+- **D: dual-recipient in myota now, then drop the old one.** Not offered when the decision was
+  first taken; weighed and declined on 2026-12-02, because the soak it buys protects against a loss
+  of the new key that the cluster's own plaintext makes recoverable, while leaving the leaked key
+  valid for myota's secrets until the second commit.
+
+## Corrections
+
+Two statements in the first version of this record were imprecise. They are corrected here rather
+than silently edited, because the *reason* the operator deferred is part of the decision.
+
+1. **"Rotation needs the identity this host does not have."** True of `sops updatekeys` — there is
+   no `~/.config/sops/age/` here and `sops -d` fails — but not of rotation as a whole. Every one of
+   the seven ciphertext files has a live counterpart in the cluster: `myota-test` holds
+   `myota-core-db-credentials`, `myota-geo-db-credentials`, `myota-activity-db-credentials`,
+   `myota-core-signing`, `myota-core-service-clients` and `s3-credentials`, and the `myota`
+   (production) namespace holds its own `s3-credentials`. Those plaintexts can be re-encrypted to a
+   new recipient with `kubectl` and `sops -e` alone. **The deferral is therefore the operator's
+   choice about the shared key, not a technical impossibility**, and it is worth saying so: the next
+   person must not read this record and conclude the work is blocked.
+2. **"Shared with `infra`, `bminfo` and `spainip-k3s` — four repositories."** `infra` names the
+   recipient but holds no encrypted file, and `spainip-k3s` does not even name it. The measured
+   blast radius is in the Context table above: two repositories, fourteen files.
 
 ## Consequences
 
