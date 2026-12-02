@@ -1,6 +1,11 @@
 // Check that the exported Structurizr site actually renders.
 //
-//   node tools/check_structurizr_site.mjs [apps/structurizr/site]
+//   node tools/check_structurizr_site.mjs [apps/structurizr/site | https://host/]
+//
+// The argument is either a directory to serve locally (what CI checks before publishing) or a
+// URL (what a person checks after a deploy). The URL form is the one that catches a web-server
+// policy breaking the page: a Content-Security-Policy that forbids what the UI needs produces a
+// blank diagram with the failure in the console, not in the response.
 //
 // The export is a static site produced by `structurizr-cli`, and "the export succeeded" is not
 // the same claim as "a diagram appears": the CLI writes 34 files whether or not the browser can
@@ -27,7 +32,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SITE = path.resolve(ROOT, process.argv[2] ?? 'apps/structurizr/site');
+const ARGUMENT = process.argv[2] ?? 'apps/structurizr/site';
+const REMOTE = /^https?:\/\//.test(ARGUMENT);
+const SITE = REMOTE ? null : path.resolve(ROOT, ARGUMENT);
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -61,7 +68,7 @@ function serve(directory) {
   });
 }
 
-if (!fs.existsSync(path.join(SITE, 'index.html'))) {
+if (!REMOTE && !fs.existsSync(path.join(SITE, 'index.html'))) {
   console.error(`FAIL  ${path.relative(ROOT, SITE)}/index.html is missing — run \`make structurizr-site\` first`);
   process.exit(1);
 }
@@ -70,7 +77,9 @@ if (!fs.existsSync(path.join(SITE, 'index.html'))) {
 // was built from *this* model rather than from a stale copy of a previous one — the title tag
 // is set by the UI at runtime and is absent from the file, so it was the wrong thing to assert
 // on the first time.
-const workspace = (() => {
+const workspace = REMOTE
+  ? null
+  : (() => {
   const source = fs.readFileSync(path.join(SITE, 'workspace.js'), 'utf8');
   const encoded = source.match(/jsonAsString\s*=\s*'([^']+)'/)?.[1];
   if (!encoded) return null;
@@ -81,17 +90,49 @@ const workspace = (() => {
   }
 })();
 
-if (!workspace) {
-  console.error('FAIL  workspace.js does not contain a readable workspace — the export is broken');
-  process.exit(1);
+if (!REMOTE) {
+  if (!workspace) {
+    console.error('FAIL  workspace.js does not contain a readable workspace — the export is broken');
+    process.exit(1);
+  }
+  if (!workspace.name) {
+    console.error('FAIL  the exported workspace has no name');
+    process.exit(1);
+  }
+  console.log(`      workspace: ${workspace.name} · ${Object.keys(workspace.views ?? {}).length} view set(s)`);
 }
-if (!workspace.name) {
-  console.error('FAIL  the exported workspace has no name');
-  process.exit(1);
-}
-console.log(`      workspace: ${workspace.name} · ${Object.keys(workspace.views ?? {}).length} view set(s)`);
 
-const { server, port } = await serve(SITE);
+// The image's CSP, checked against the export it will serve.
+//
+// This is the bug that shipped once: `script-src 'self'` looked right, the export carries one
+// inline `<script>`, and the deployed page was a blank document with a 200 — the failure is in
+// the browser console, not in the response, so neither curl nor a local serve without the policy
+// saw it. The policy lives in `apps/structurizr/nginx.conf`, which a local serve does not apply,
+// so it is read here and compared with what the page actually contains.
+if (!REMOTE) {
+  const policy = fs
+    .readFileSync(path.join(ROOT, 'apps/structurizr/nginx.conf'), 'utf8')
+    .match(/Content-Security-Policy "([^"]+)"/)?.[1];
+  if (!policy) {
+    console.error('FAIL  apps/structurizr/nginx.conf sets no Content-Security-Policy');
+    process.exit(1);
+  }
+  const scriptSrc = policy.match(/script-src ([^;]+)/)?.[1] ?? '';
+  const inlineScripts = (fs.readFileSync(path.join(SITE, 'index.html'), 'utf8').match(/<script>/g) ?? []).length;
+  const allowsInline = /unsafe-inline/.test(scriptSrc) || /sha256-/.test(scriptSrc);
+  if (inlineScripts > 0 && !allowsInline) {
+    console.error(
+      `FAIL  index.html has ${inlineScripts} inline <script> block(s) and the CSP's ` +
+        `script-src is "${scriptSrc.trim()}" — the page would load and draw nothing`,
+    );
+    process.exit(1);
+  }
+  console.log(`      CSP: script-src ${scriptSrc.trim()} · ${inlineScripts} inline block(s)`);
+}
+
+
+const { server, port } = REMOTE ? { server: { close() {} }, port: 0 } : await serve(SITE);
+const base = REMOTE ? ARGUMENT.replace(/\/$/, '') : `http://127.0.0.1:${port}`;
 const browser = await chromium.launch(
   process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {},
 );
@@ -107,7 +148,7 @@ try {
     problems.push(`request failed: ${request.url()} (${request.failure()?.errorText})`),
   );
 
-  await page.goto(`http://127.0.0.1:${port}/index.html`, { waitUntil: 'networkidle', timeout: 30_000 });
+  await page.goto(REMOTE ? base + '/' : `${base}/index.html`, { waitUntil: 'networkidle', timeout: 30_000 });
 
   // The UI draws into `#diagram`; a view is rendered as an SVG descendant of it. Waiting on the
   // SVG rather than on a timeout is the difference between "it loaded" and "it drew".
@@ -140,4 +181,4 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-console.log('OK: the exported site loads, draws a diagram, and raises no error');
+console.log(`OK: ${REMOTE ? base : 'the exported site'} loads, draws a diagram, and raises no error`);
