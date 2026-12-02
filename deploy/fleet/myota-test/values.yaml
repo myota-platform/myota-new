@@ -125,6 +125,7 @@ images:
   gateway: ghcr.io/myota-platform/myota-new-gateway@sha256:7ffcd17e183a74b527bc1cb6181f585b164de044befdf04d4db1c5be439a9741
   geodata: ghcr.io/myota-platform/myota-new-geodata@sha256:bc060f8f224e17b7be949a09dbf01dbbc1a5c84b761ecb2c606ea172c4472bd7
   participant-web: ghcr.io/myota-platform/myota-new-participant-web@sha256:85065219503e160066681664f47c9e5c486901352113eab8b62eb98a86b950f1
+  structurizr: ghcr.io/myota-platform/myota-new-structurizr@sha256:7f13802e8de98be809691b5ad3e1559cd58a865beaded990f21628f490dfad05
   watchdog: ghcr.io/myota-platform/myota-new-watchdog@sha256:8403c88617ccd7959ec42e16cc8fedd9a776bc4962f7fbe52548111bb304c74a
 
 # The Fleet watchdog (X30, ADR-0029). On here, off in the chart's own defaults: the base
@@ -141,3 +142,14 @@ watchdog:
   # Every ten minutes; twenty minutes of age before acting (twice `timeoutSeconds: 900`).
   schedule: "*/10 * * * *"
   minAgeSeconds: 1200
+
+# The C4 model, published as a static site (ADR-0037).
+#
+# On here and off in the chart's own defaults, the same shape as the watchdog: the image is a
+# digest CI pins, and an environment that has no hostname for documentation should not render a
+# Deployment nobody can reach. `tools/check_fleet_bundles.py` fails when a bundle enables a
+# component without an image, so the pin above and this block have to move together.
+structurizr:
+  enabled: true
+  host: myota-test-struct.ea7klk.es
+  replicas: 1

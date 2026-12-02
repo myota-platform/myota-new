@@ -465,12 +465,18 @@ specific binary; otherwise an already-downloaded build is discovered.
   | --- | --- | --- | --- | --- |
   | **test** | `myota-test` | `deploy/fleet/myota-test/` | `myota-test.ea7klk.es` | `myota-admin-test.ea7klk.es` |
 
-  The C4 model is published beside them at **`myota-test-struct.ea7klk.es`** — a static
+  The C4 model is published beside them at **`myota-test-struct.ea7klk.es`**
+  ([ADR-0037](docs/decisions/0037-the-c4-model-is-published-as-a-built-site.md)) — a static
   export of `docs/architecture/structurizr/workspace.dsl`, built by
-  `.github/workflows/structurizr-site.yml` and deployed by
-  `deploy/myota/templates/deployment-structurizr.yaml`. It is documentation, not a service:
-  no database, no API, and no `/v1` route. A model change reaches that host only through the
-  image, so the diagrams there are always the model of the commit that built them.
+  `.github/workflows/structurizr-site.yml`, browser-checked by
+  `tools/check_structurizr_site.mjs`, and deployed by
+  `deploy/myota/templates/deployment-structurizr.yaml` from a pinned digest. It is
+  documentation, not a service: no database, no API, and no `/v1` route. A model change
+  reaches that host only through the image, so the diagrams there are always the model of the
+  commit that built them. **Do not commit the export** (`apps/structurizr/site/` is ignored):
+  the model is the source and a committed copy would be a second truth. The export needs
+  Graphviz as well as the CLI — without `dot` it writes a site that loads and draws nothing,
+  which is why the browser check runs before the image is built.
   | production | `myota` | `deploy/fleet/myota/` | not yet | not yet |
 
   Production's namespace has the same name as the workspace itself — accepted, with the

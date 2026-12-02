@@ -94,6 +94,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0034](0034-a-schedule-is-a-row-and-a-tick.md) | A schedule is a row and a tick in the worker, claiming a slot through `ops.job`; only a remote source can be scheduled | accepted |
 | [0035](0035-a-contact-is-corrected-directly-while-open.md) | A contact is corrected directly while its activation is open, by a recorded decision once closed; an approval re-evaluates and never revokes | accepted |
 | [0036](0036-an-award-is-issued-on-evidence-and-there-is-no-queue.md) | An award is issued on evidence; there is no award-request administration surface and no waiting state a person can act on | accepted |
+| [0037](0037-the-c4-model-is-published-as-a-built-site.md) | The C4 model is published as an image built from the DSL, browser-verified and digest-pinned, not as committed HTML | accepted |
 
 ## Open items
 
@@ -142,6 +143,7 @@ the rule should link back. The mapping:
 | 0034 | §19 An import is staged · a schedule is a row and a tick |
 | 0035 | §21 The log is evidence · a contact is corrected directly while open |
 | 0036 | §2 Microservices · an award is computed, not approved |
+| 0037 | §8 Deployment · the model is published as a built site |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

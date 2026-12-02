@@ -54,9 +54,12 @@ jobs:
       contents: write
       packages: write
     steps:
+      # Credentials are **persisted** here, unlike the read-only workflows: this job pushes the
+      # digest pin as a commit, and the first version of this file set
+      # `persist-credentials: false` — so the publish succeeded, the pin failed with "could not
+      # read Username for 'https://github.com'", and the image existed with nothing pointing at
+      # it. The permission that allows the push is `contents: write` on the job.
       - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
 
       - name: install Graphviz
         # `autolayout` in the views is Graphviz. Without `dot` the CLI writes 34 files and then
