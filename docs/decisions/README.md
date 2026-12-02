@@ -85,6 +85,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0025](0025-a-programme-change-is-one-event-with-a-revision.md) | A change to a programme's cached inputs is one event carrying a revision, not two events or none | accepted |
 | [0026](0026-conflation-weights-are-per-category.md) | Conflation weights are per category with a per-programme override, owned by geodata | accepted |
 | [0027](0027-a-remote-source-is-fetched-once.md) | A remote source is fetched once from an allowlisted host into the imports bucket, and the snapshot is what was fetched | accepted |
+| [0028](0028-a-draft-programme-can-be-deleted-and-nothing-else-can.md) | A programme that never left draft can be deleted; every published programme is permanent and is archived instead | accepted |
 
 ## Open items
 
@@ -124,6 +125,7 @@ the rule should link back. The mapping:
 | 0025 | §2 Microservices · a programme change is one event carrying a revision |
 | 0026 | §2 Microservices · conflation weights are per category, in geodata |
 | 0027 | §2 Microservices · a remote import is fetched once, from an allowlisted host |
+| 0028 | §2 Microservices · a draft programme can be deleted; a published one is archive-only |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

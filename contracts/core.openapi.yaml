@@ -2109,6 +2109,65 @@ paths:
         '422':
           $ref: '../shared/components.yaml#/components/responses/ProblemUnprocessable'
 
+    delete:
+      operationId: core.adminProgrammes.purge
+      summary: Delete a programme that never left draft
+      description: |
+        **Only a draft that was never published may be deleted.** A programme created by
+        mistake — a typo, a probe, an import aimed at the wrong one — should not be
+        permanent, and nothing references a draft: an activation requires an *active*
+        programme, the public list shows only active ones, and no policy version has ever
+        been published under it for an award to cite.
+
+        Everything else is refused with `409` and the repair in the message: **archive it**.
+        A published programme is permanent, because its policy versions are the rules an
+        award was evaluated under (ADR-0028). Archiving stops new work and keeps the history.
+
+        Destructive, so it requires re-authentication within five minutes, like a role change.
+        The eligibility check takes a row lock in the same transaction as the delete, so a
+        concurrent `publish` either wins and this is a `409`, or loses and finds nothing.
+      tags: [programmes]
+      security:
+        - adminBearer: []
+        - adminSession: []
+      x-idempotency: not-applicable
+      x-idempotency-reason: >-
+        The second call is a 404 — the programme is gone — which is not the same answer as
+        the first and must not be presented as one.
+      parameters:
+        - name: programmeId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Deleted, with its categories, content and policy rows.
+        '401':
+          $ref: '../shared/components.yaml#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '../shared/components.yaml#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '../shared/components.yaml#/components/responses/ProblemNotFound'
+        '409':
+          description: >-
+            The programme has been published or archived. Type `about:blank#conflict`, and
+            the detail names `archive` as the repair.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '../shared/components.yaml#/components/schemas/Problem'
+              example:
+                type: about:blank#conflict
+                title: Conflict
+                status: 409
+                detail: >-
+                  Summits on the Air is active and cannot be deleted: a programme that has
+                  been published is permanent, because its policy versions are the rules an
+                  award was evaluated under. Archive it instead — that stops new work and
+                  keeps the history.
+
   /v1/admin/programmes/{programmeId}/entity-types:
     put:
       operationId: core.adminProgrammes.setEntityTypes

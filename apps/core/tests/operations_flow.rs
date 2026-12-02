@@ -314,16 +314,59 @@ async fn a_security_event_from_the_last_day_is_grouped_by_type() {
 
     let (_, body) = operations(&harness, &admin).await;
     let events = body["domain"]["securityEvents"].as_array().expect("events");
-    // The type this run wrote, not a name from another era: the assertion used to look for
-    // `admin.sign_in_failed`, which nothing in the repository has ever emitted — it passed
-    // because the scratch database happened to hold such rows from an earlier build, which
-    // is the only reason a test asserting on somebody else's data ever passes.
-    let failures = events
+
+    // The panel is bounded — the fifty most frequent types of the last day — and this database
+    // is shared with every other suite, which by now holds dozens of types with thousands of
+    // rows between them. So the test asserts the two things it can own:
+    //
+    //   1. the panel is grouped (types distinct) and ordered (counts non-increasing), always;
+    //   2. this run's type, **when it ranks**, counts 3 — the two-days-old row excluded.
+    //
+    // A test that demanded (2) unconditionally was asserting that its three rows outrank
+    // whatever else the database has accumulated, which is not a property of the code.
+    let types: Vec<&str> = events
         .iter()
-        .find(|row| row["type"] == event_type.as_str())
-        .expect("the grouped failures");
-    assert_eq!(
-        failures["count"], 3,
-        "two days old does not count: {failures}"
+        .map(|row| row["type"].as_str().unwrap_or_default())
+        .collect();
+    let mut distinct = types.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(distinct.len(), types.len(), "one row per type: {types:?}");
+
+    let counts: Vec<i64> = events
+        .iter()
+        .map(|row| row["count"].as_i64().unwrap_or(0))
+        .collect();
+    assert!(
+        counts.windows(2).all(|pair| pair[0] >= pair[1]),
+        "most frequent first: {counts:?}"
     );
+
+    match events.iter().find(|row| row["type"] == event_type.as_str()) {
+        Some(failures) => assert_eq!(
+            failures["count"], 3,
+            "two days old does not count: {failures}"
+        ),
+        None => {
+            // It was outranked, which the full list explains: the last row has at least as many
+            // rows as this test wrote.
+            assert_eq!(
+                events.len(),
+                50,
+                "the type is absent and the panel is not full — that is a bug, not a ranking: \
+                 {types:?}"
+            );
+            let last = counts.last().copied().unwrap_or(0);
+            assert!(
+                last >= 3,
+                "the type is absent but the last row counts {last}, less than this test's 3"
+            );
+        }
+    }
+
+    // Leave nothing behind: this suite's rows are its own.
+    sqlx::query("DELETE FROM security_event WHERE event_type LIKE 'test.sign_in_failed.%'")
+        .execute(&harness.pool)
+        .await
+        .expect("clearing this suite's own events");
 }

@@ -101,6 +101,14 @@ most important rule in this repository.
   `403 about:blank#scope-not-held` unless every scope the *grant will confer* is one the actor
   holds *for the same programme*, and no actor can revoke their own last administrator role.
   Both rules live in `apps/core/src/authority.rs` and are evaluated at write time.
+- **A programme that has been published is permanent; a draft that has not can be deleted**
+  ([ADR-0028](docs/decisions/0028-a-draft-programme-can-be-deleted-and-nothing-else-can.md)).
+  `DELETE /v1/admin/programmes/{id}` accepts only `status = 'draft' AND published_at IS NULL`,
+  checked under `SELECT … FOR UPDATE` in the same transaction as the delete, and requires
+  `fresh_until`. Everything else answers `409` and the detail says `archive` — do not "fix" that
+  by widening the check. The trigger keeps raising on every `UPDATE`, and on a `DELETE` unless
+  `myota.purging_programme` names that one programme for that one transaction; that exemption
+  exists so the cascade can run, not so a published version can be removed.
 - **A grant narrows its role and cannot widen it** ([ADR-0024](docs/decisions/0024-a-grant-narrows-its-role.md)).
   `account_role.scopes` is `text[]`: empty means the role's scopes in full, and a non-empty list
   is accepted only when every entry is one the role already carries — a scope outside the role is

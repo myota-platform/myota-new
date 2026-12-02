@@ -263,8 +263,19 @@ async fn spent_tokens_and_closed_rate_limit_windows_are_removed() {
             .expect("asking whether the closed window survives");
     assert!(live, "a live window is kept");
     assert!(!closed, "a closed one is gone: {report}");
-    assert_eq!(report.verification_tokens, 2, "{report}");
-    assert_eq!(report.rate_limits, 1, "{report}");
+    // The report's totals are **global** — the prune is, by definition — and the database is
+    // shared with every other suite, so the numbers are at least this test's four and two. An
+    // exact assertion here once passed for weeks and then failed because another suite had left
+    // fifteen tokens behind; the rows above are what this test owns, and they are asserted
+    // exactly.
+    assert!(
+        report.verification_tokens >= 2,
+        "this test's two spent tokens are counted: {report}"
+    );
+    assert!(
+        report.rate_limits >= 1,
+        "this test's closed window is counted: {report}"
+    );
 }
 
 /// The outbox is trimmed only below a consumer's acknowledged floor — with nothing acked,

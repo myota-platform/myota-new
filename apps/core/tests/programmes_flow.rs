@@ -1798,3 +1798,214 @@ async fn a_policy_change_and_a_category_change_advance_one_counter() {
         "the category event still carries the current policy version"
     );
 }
+
+// ── X27: a draft can be deleted, and nothing else can (ADR-0028) ──────────────
+
+/// A programme made by mistake can be removed, and takes its categories with it.
+#[tokio::test]
+async fn a_draft_programme_can_be_deleted() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "purge-draft").await;
+    let slug = unique_slug("purge-draft");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    // Its category rows exist, which is the cascade that used to fail.
+    let categories: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM programme_entity_type WHERE programme_id = $1")
+            .bind(Uuid::parse_str(&programme_id).unwrap())
+            .fetch_one(&harness.pool)
+            .await
+            .expect("counting the categories");
+    assert!(categories > 0, "the programme has categories to cascade");
+
+    operator.freshen(&harness).await;
+    let (status, _, body) = harness
+        .send(
+            "DELETE",
+            &format!("/v1/admin/programmes/{programme_id}"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM programme WHERE id = $1)")
+        .bind(Uuid::parse_str(&programme_id).unwrap())
+        .fetch_one(&harness.pool)
+        .await
+        .expect("asking whether it survives");
+    assert!(!exists, "the programme is gone");
+
+    let left: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM programme_entity_type WHERE programme_id = $1")
+            .bind(Uuid::parse_str(&programme_id).unwrap())
+            .fetch_one(&harness.pool)
+            .await
+            .expect("counting");
+    assert_eq!(left, 0, "the categories went with it");
+
+    // The audit row is the record, since there is no outbox event for a purge.
+    let purged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM security_event
+          WHERE event_type = 'programmes.programme_purged' AND payload ->> 'programmeId' = $1",
+    )
+    .bind(&programme_id)
+    .fetch_one(&harness.pool)
+    .await
+    .expect("counting the audit rows");
+    assert_eq!(purged, 1, "one deletion, one audit row");
+
+    // And a second call is a 404 rather than a second 204.
+    let (status, _, _) = harness
+        .send(
+            "DELETE",
+            &format!("/v1/admin/programmes/{programme_id}"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The line: once published, a programme is permanent, and the refusal names `archive`.
+#[tokio::test]
+async fn a_published_programme_cannot_be_deleted_and_is_told_to_archive() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "purge-active").await;
+    let slug = unique_slug("purge-active");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    operator.freshen(&harness).await;
+    let (status, _, published) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/publish"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{published}");
+
+    operator.freshen(&harness).await;
+    let (status, _, problem) = harness
+        .send(
+            "DELETE",
+            &format!("/v1/admin/programmes/{programme_id}"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Archive it"),
+        "the refusal names the repair: {problem}"
+    );
+
+    // Still there, and still active.
+    let status_now: String = sqlx::query_scalar("SELECT status FROM programme WHERE id = $1")
+        .bind(Uuid::parse_str(&programme_id).unwrap())
+        .fetch_one(&harness.pool)
+        .await
+        .expect("reading the programme");
+    assert_eq!(status_now, "active");
+
+    // Clean up through the supported path, so nothing is left for another suite.
+    operator.freshen(&harness).await;
+    let (status, _, _) = harness
+        .send(
+            "POST",
+            &format!("/v1/admin/programmes/{programme_id}/archive"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// The trigger still does its job: an ordinary `DELETE` of a policy version is refused.
+///
+/// This is the test that would catch an "exemption" that quietly became a blanket permission.
+#[tokio::test]
+async fn a_policy_version_still_cannot_be_deleted_without_the_purge_setting() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "purge-trigger").await;
+    let slug = unique_slug("purge-trigger");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = Uuid::parse_str(programme["id"].as_str().expect("an id")).unwrap();
+
+    publish_one_policy_version(&harness, &operator, &programme_id.to_string()).await;
+
+    // No `myota.purging_programme`: the trigger refuses, exactly as before.
+    let refused = sqlx::query("DELETE FROM programme_policy_version WHERE programme_id = $1")
+        .bind(programme_id)
+        .execute(&harness.pool)
+        .await;
+    let error = refused.expect_err("the trigger refuses an ordinary delete");
+    assert!(
+        error.to_string().contains("immutable"),
+        "the refusal is the trigger's: {error}"
+    );
+
+    // And the named programme is the only one it lets through: naming a *different* id does not
+    // help either.
+    let mut transaction = harness.pool.begin().await.expect("a transaction");
+    sqlx::query("SELECT set_config('myota.purging_programme', $1, true)")
+        .bind(Uuid::new_v4().to_string())
+        .execute(&mut *transaction)
+        .await
+        .expect("setting a foreign id");
+    let refused = sqlx::query("DELETE FROM programme_policy_version WHERE programme_id = $1")
+        .bind(programme_id)
+        .execute(&mut *transaction)
+        .await;
+    assert!(
+        refused.is_err(),
+        "an exemption naming another programme must not unlock this one"
+    );
+    transaction.rollback().await.expect("rolling back");
+}
+
+/// Deletion needs the five-minute proof, like every other destructive act.
+#[tokio::test]
+async fn deleting_a_programme_requires_fresh_authentication() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let operator = operator(&harness, "purge-fresh").await;
+    let slug = unique_slug("purge-fresh");
+    let (status, programme) = create_programme(&harness, &operator.cookie, &slug).await;
+    assert_eq!(status, StatusCode::CREATED, "{programme}");
+    let programme_id = programme["id"].as_str().expect("an id").to_string();
+
+    // No `freshen`: the session has not proved itself within five minutes.
+    let (status, _, problem) = harness
+        .send(
+            "DELETE",
+            &format!("/v1/admin/programmes/{programme_id}"),
+            None,
+            &[("cookie", operator.cookie.clone())],
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM programme WHERE id = $1)")
+        .bind(Uuid::parse_str(&programme_id).unwrap())
+        .fetch_one(&harness.pool)
+        .await
+        .expect("asking");
+    assert!(exists, "a refused delete changes nothing");
+}

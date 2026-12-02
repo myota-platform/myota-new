@@ -605,8 +605,26 @@ ALTER TABLE programme_policy_draft ADD COLUMN IF NOT EXISTS published_at timesta
 -- `psql` session or a future endpoint that edited them in place would silently rewrite the
 -- basis of a certificate somebody holds. Superseding is a new version; there is no other
 -- way.
+--
+-- **One exemption, and it is narrow.** A programme that has never left `draft` can be deleted
+-- — a typo, a probe, an upload that landed in the wrong programme — and the cascade has to be
+-- allowed to take its policy rows with it, or the programme is permanent (X27). The exemption
+-- is a transaction-local setting that names **one** programme id, and only a `DELETE` whose row
+-- belongs to that programme uses it. The eligibility rule (never published, still a draft) is
+-- the service's, checked under a row lock in the same transaction; a `psql` session can set the
+-- setting too, which is no weaker than the `session_replication_role = replica` it would
+-- otherwise need — and it cannot widen the exemption to a second programme or to an `UPDATE`.
 CREATE OR REPLACE FUNCTION programme_policy_version_immutable() RETURNS trigger AS $$
+DECLARE
+    purging uuid;
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        purging := NULLIF(current_setting('myota.purging_programme', true), '')::uuid;
+        IF purging IS NOT NULL AND OLD.programme_id = purging THEN
+            RETURN OLD;
+        END IF;
+    END IF;
+
     RAISE EXCEPTION
         'programme_policy_version is immutable: publish a new version instead of editing %',
         OLD.id

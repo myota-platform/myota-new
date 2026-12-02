@@ -144,6 +144,8 @@ pub mod event {
     pub const CATEGORY_RETIRED: &str = "programmes.category_retired";
     /// A programme was archived.
     pub const PROGRAMME_ARCHIVED: &str = "programmes.programme_archived";
+    /// A programme that had never left `draft` was deleted outright (ADR-0028).
+    pub const PROGRAMME_PURGED: &str = "programmes.programme_purged";
     /// A policy draft was published as an immutable version.
     pub const POLICY_PUBLISHED: &str = "programmes.policy_published";
     /// A session was revoked by someone other than its owner.

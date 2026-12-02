@@ -54,9 +54,12 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         // ── administrator ─────────────────────────────────────────────────────
         .route("/v1/admin/programmes", post(create_programme))
+        // One path, two methods. Two `.route()` calls for one path would panic at startup with
+        // "Overlapping method route", which is the sort of thing a smoke test finds and a
+        // compiler does not.
         .route(
             "/v1/admin/programmes/{programme_id}",
-            axum::routing::patch(update_programme),
+            axum::routing::patch(update_programme).delete(purge_programme),
         )
         .route(
             "/v1/admin/programmes/{programme_id}/publish",
@@ -710,6 +713,102 @@ async fn archive_programme(
     .await;
 
     Ok(Json(load_programme(&state.pool, programme_id).await?).into_response())
+}
+
+/// `DELETE /v1/admin/programmes/{programmeId}`
+///
+/// Deletes a programme that has never left `draft`.
+///
+/// ## What this is for, and what it refuses
+///
+/// A programme created by mistake — a typo in the slug, a probe, an import aimed at the wrong
+/// one — should not be permanent. Nothing has ever referenced it: an activation requires an
+/// **active** programme (`activity` refuses anything else), the public list only shows active
+/// programmes, and a draft has never carried a policy version that an award was evaluated
+/// under. So deleting one takes nothing with it that anybody can cite.
+///
+/// The line is `status = 'draft' AND published_at IS NULL`, checked **under a row lock in the
+/// same transaction** as the delete, so a concurrent publish either wins the lock first (and
+/// this becomes a `409`) or loses (and its own update finds nothing). Everything else gets the
+/// repair rather than a bare refusal: archive it. A programme that has been used is permanent
+/// ([ADR-0028](../decisions/0028-a-draft-programme-can-be-deleted-and-nothing-else-can.md)).
+///
+/// ## The exemption, and why it is not a hole
+///
+/// `programme_policy_version_immutable` raises on `DELETE`, which would block the cascade and
+/// make this function fail — the defect X27 was filed about. The transaction names this one
+/// programme in `myota.purging_programme`; the trigger allows a `DELETE` whose row belongs to
+/// it and nothing else. `set_config(…, true)` is transaction-scoped, so the exemption cannot
+/// outlive the statement that needs it, and it cannot be widened to a second programme or to an
+/// `UPDATE`.
+async fn purge_programme(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(programme_id): Path<Uuid>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_PROGRAMMES_MANAGE).await?;
+    // Destructive, so it needs the same five-minute proof a role change does.
+    require_fresh(&state, &principal).await?;
+
+    let mut transaction = state.pool.begin().await.map_err(internal)?;
+
+    let row = sqlx::query_as::<_, (String, Option<DateTime<Utc>>, String, String)>(
+        "SELECT status, published_at, slug, name FROM programme WHERE id = $1 FOR UPDATE",
+    )
+    .bind(programme_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| Problem::new(ProblemType::NotFound, "No programme with that id."))?;
+    let (status, published_at, slug, name) = row;
+
+    if status != "draft" || published_at.is_some() {
+        // Roll back rather than commit: nothing changed, and the row lock goes with it.
+        transaction.rollback().await.map_err(internal)?;
+        return Err(Problem::new(
+            ProblemType::Conflict,
+            format!(
+                "{name} is {status} and cannot be deleted: a programme that has been published is \
+                 permanent, because its policy versions are the rules an award was evaluated \
+                 under. Archive it instead — that stops new work and keeps the history."
+            ),
+        ));
+    }
+
+    // The exemption the trigger reads. Transaction-scoped, so it cannot survive the commit.
+    sqlx::query("SELECT set_config('myota.purging_programme', $1, true)")
+        .bind(programme_id.to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(internal)?;
+
+    sqlx::query("DELETE FROM programme WHERE id = $1")
+        .bind(programme_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(internal)?;
+
+    // No outbox event: there is nothing for a consumer to reconcile. They are told about
+    // `published` and `archived`, and this was neither — the programme never reached anything
+    // a consumer could have cached. The audit row is the record.
+    transaction.commit().await.map_err(internal)?;
+
+    audit::record(
+        &state.pool,
+        Some(principal.account_id),
+        event::PROGRAMME_PURGED,
+        serde_json::json!({
+            "programmeId": programme_id,
+            "slug": slug,
+            "name": name,
+            "actorId": principal.account_id,
+        }),
+    )
+    .await;
+
+    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
 /// `PUT /v1/admin/programmes/{programmeId}/entity-types`
