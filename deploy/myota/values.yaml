@@ -439,6 +439,27 @@ watchdog:
     limits: {memory: 128Mi}
 
 
+# The C4 model, published as a static site.
+#
+# The image is built by `.github/workflows/structurizr-site.yml` from an export of
+# `docs/architecture/structurizr/workspace.dsl` — the model is the source, the site is a
+# build artifact, and the pinned digest is what makes "is this diagram older than the model?"
+# answerable. `tools/check_structurizr_site.mjs` loads the export in a browser before the image
+# is built, so a site that cannot draw never reaches a cluster.
+#
+# **Off unless an environment has a hostname for it.** The site is documentation: it has no
+# database, no API and no secret, but it is also not a service the platform needs in order to
+# run, so its presence is a per-environment decision rather than a default.
+structurizr:
+  enabled: false
+  # Required when enabled — a Deployment with no hostname is a pod nobody can reach.
+  host: ""
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 64Mi}
+
+
 web:
   # One entry per front end. `placeholder: true` renders the nginx page that proves the
   # hostname, the certificate and the route before the application exists; `false`

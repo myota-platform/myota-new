@@ -191,6 +191,18 @@ verify-full: verify checks-ops checks-browser
 	@echo ""
 	@echo "verify-full: ok  (browser and diagrams rendering included)"
 
+.PHONY: structurizr-site
+# Export the C4 model as the static site the image serves. The export needs two things the
+# repository does not vendor — `structurizr-cli` and Graphviz (`dot`) for the `autolayout`
+# views — so this reports what is missing rather than writing half a site.
+structurizr-site:
+	@command -v dot >/dev/null 2>&1 || { echo "MISSING: graphviz (apt-get install graphviz)"; exit 1; }
+	@test -n "$$STRUCTURIZR_CLI" -o -x /tmp/scli/structurizr.sh || { echo "MISSING: STRUCTURIZR_CLI (see .github/workflows/docs.yml)"; exit 1; }
+	@rm -rf apps/structurizr/site
+	@$${STRUCTURIZR_CLI:-/tmp/scli/structurizr.sh} export -f static \
+	  -w docs/architecture/structurizr/workspace.dsl -o apps/structurizr/site
+	@echo "wrote apps/structurizr/site ($$(find apps/structurizr/site -type f | wc -l) files)"
+
 .PHONY: fixture-pbf
 fixture-pbf:
 	@python3 tools/check_pbf_fixture.py --write

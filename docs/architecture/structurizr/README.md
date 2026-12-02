@@ -10,20 +10,59 @@ right and the diagram is stale.
 
 ## Status: compiled and exported
 
-The DSL is validated with the Structurizr CLI (`2025.11.09`) and exports six views
-to Mermaid. That is not a claim about intent — it is the result of running the
+The DSL is validated with the Structurizr CLI (`2025.11.09`) and exports twelve
+dynamic views. That is not a claim about intent — it is the result of running the
 parser:
 
 ```
-$ python3 tools/check_diagrams.py --full
+$ python3 tools/check_diagrams.py
 Structurizr: docs/architecture/structurizr/workspace.dsl
   ok    braces balanced
-  ok    14 element(s) declared
-  ok    19 relationship(s) declared
-  ok    dynamic view 'ImportPipeline': 9 step(s) all declared
-  ok    dynamic view 'EventDelivery': 3 step(s) all declared
+  ok    15 element(s) declared
+  ok    24 relationship(s) declared
+  ok    dynamic view 'ImportPipeline': 18 step(s) all declared
+  ok    dynamic view 'EntityAuthoring': 13 step(s) all declared
+  ok    dynamic view 'Proposal': 12 step(s) all declared
+  ok    dynamic view 'QsoCorrection': 12 step(s) all declared
+  … eight more views
   ok    structurizr-cli compiled the workspace
 ```
+
+## Published: <https://myota-test-struct.ea7klk.es>
+
+The model is served as a static site on the test cluster — one tab per view, always the model
+of the commit that built the image.
+
+```
+docs/architecture/structurizr/workspace.dsl
+  │  structurizr-cli export -format static      (.github/workflows/structurizr-site.yml)
+  ▼
+apps/structurizr/site        ← generated, not committed
+  │  node tools/check_structurizr_site.mjs      loads it, waits for the SVG, fails on error
+  ▼
+ghcr.io/myota-platform/myota-new-structurizr@sha256:…   pinned in the Fleet values
+  │  Helm: deploy/myota/templates/deployment-structurizr.yaml
+  ▼
+https://myota-test-struct.ea7klk.es      namespace myota-test, IngressRoute + acmeresolver
+```
+
+Why the site is built rather than committed: the export is ~3 MiB of vendored jquery,
+bootstrap and lodash. In git it would be a second copy of the truth; built in CI, the pinned
+digest answers "is the deployed diagram older than the model?".
+
+Rebuild locally:
+
+```sh
+make structurizr-site                       # needs graphviz and STRUCTURIZR_CLI
+node tools/check_structurizr_site.mjs       # needs Playwright's Chromium
+docker build -t myota-new-structurizr apps/structurizr
+```
+
+The export needs **Graphviz** (`dot`) as well as the CLI: the views use `autolayout`, and
+without `dot` the CLI writes a site with no diagrams and then fails half-way. The workflow
+installs it, `make structurizr-site` reports it missing rather than writing half a site, and
+`tools/check_structurizr_site.mjs` fails on an empty diagram — three places, because the
+failure is silent otherwise.
 
 To reproduce, the CLI needs a Java runtime and one download:
 

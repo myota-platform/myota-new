@@ -1,0 +1,224 @@
+# The C4 model, published as a static site.
+#
+# One job, because the output is a pure function of the model: export with `structurizr-cli`,
+# prove it draws in a browser, then build the image that serves it and pin the digest. There is
+# no service code here and no test suite — the model is checked by `tools/check_diagrams.py` in
+# the `docs` workflow, and this one answers a different question: does the *published* site
+# render the model that is committed?
+#
+# Triggers are the model, the image definition and this file. A change to a service does not
+# rebuild a site that cannot have changed.
+#
+# Why the image is built here rather than committed: the export is 3 MiB of vendored jquery,
+# bootstrap and lodash. Committing it puts a second copy of the truth in git, and the question
+# "is the deployed diagram older than the model?" stops having an answer. Here the answer is a
+# digest pinned to the commit that produced it.
+name: structurizr-site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/architecture/structurizr/**'
+      - 'apps/structurizr/**'
+      - 'tools/check_structurizr_site.mjs'
+      - '.github/workflows/structurizr-site.yml'
+  pull_request:
+    paths:
+      - 'docs/architecture/structurizr/**'
+      - 'apps/structurizr/**'
+      - 'tools/check_structurizr_site.mjs'
+      - '.github/workflows/structurizr-site.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: structurizr-site-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Kept equal to `docs.yml`'s value: two versions of the CLI is two renderings of one model.
+  STRUCTURIZR_VERSION: v2025.11.09
+  IMAGE: myota-new-structurizr
+  REGISTRY_PATH: ghcr.io/myota-platform/myota-new-structurizr
+  VALUES_FILE: deploy/fleet/myota-test/values.yaml
+
+jobs:
+  site:
+    name: export, verify, publish
+    runs-on: ubuntu-24.04
+    # The pin is a commit and the image is a package; both only on a merge to main. A pull
+    # request builds and verifies, so a broken export fails before it can be published.
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: install Graphviz
+        # `autolayout` in the views is Graphviz. Without `dot` the CLI writes 34 files and then
+        # fails half-way through the layout, which produces a site with no diagrams — the exact
+        # failure `tools/check_structurizr_site.mjs` exists to catch, but failing here is cheaper.
+        run: |
+          sudo apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y -qq --no-install-recommends graphviz
+          dot -V
+
+      - name: install a JRE and the Structurizr CLI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get install -y -qq openjdk-17-jre-headless
+          mkdir -p /tmp/scli
+          gh release download "$STRUCTURIZR_VERSION" --repo structurizr/cli \
+            --pattern structurizr-cli.zip --dir /tmp/scli --clobber
+          ( cd /tmp/scli && unzip -oq structurizr-cli.zip )
+          /tmp/scli/structurizr.sh version
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: install Playwright's Chromium
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: |
+          npm ci
+          npx --yes playwright install --with-deps chromium
+
+      - name: export the site
+        run: |
+          /tmp/scli/structurizr.sh export -format static \
+            -workspace docs/architecture/structurizr/workspace.dsl \
+            -output apps/structurizr/site
+          echo "exported $(find apps/structurizr/site -type f | wc -l) file(s)"
+
+      - name: the site renders
+        # The export succeeding and a diagram appearing are different claims. This loads the
+        # site, waits for the SVG, and fails on a console error or an empty diagram.
+        run: node tools/check_structurizr_site.mjs apps/structurizr/site
+
+      - name: compute the commit tag
+        id: tag
+        run: echo "sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: setup buildx
+        if: github.ref == 'refs/heads/main'
+        uses: docker/setup-buildx-action@v4
+
+      - name: log in to GHCR
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: has this commit already been published?
+        id: existing
+        if: github.ref == 'refs/heads/main'
+        # The same idempotency as `_image.yml`: a re-run, a retry, or a force push onto the same
+        # tree finds `sha-<short>` and publishes nothing, reusing the digest.
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "${REGISTRY_PATH}:sha-${{ steps.tag.outputs.sha }}" >/dev/null 2>&1; then
+            digest="$(docker buildx imagetools inspect "${REGISTRY_PATH}:sha-${{ steps.tag.outputs.sha }}" \
+                      | awk '/^Digest:/ {print $2; exit}')"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "::notice::${IMAGE}:sha-${{ steps.tag.outputs.sha }} already exists; reusing ${digest}"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: build and push
+        id: build
+        if: github.ref == 'refs/heads/main' && steps.existing.outputs.exists == 'false'
+        uses: docker/build-push-action@v7
+        with:
+          context: apps/structurizr
+          file: apps/structurizr/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRY_PATH }}:sha-${{ steps.tag.outputs.sha }}
+            ${{ env.REGISTRY_PATH }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=structurizr
+          cache-to: type=gha,scope=structurizr,mode=max
+
+      - name: resolve the digest
+        id: digest
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.existing.outputs.exists }}" = "true" ]; then
+            digest="${{ steps.existing.outputs.digest }}"
+          else
+            digest="${{ steps.build.outputs.digest }}"
+          fi
+          if [ -z "$digest" ]; then
+            echo "::error::no digest for $IMAGE; the build produced nothing to pin"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: pin the digest and push the commit
+        if: github.ref == 'refs/heads/main'
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+        # Rebased onto the latest main per attempt, because two publishers on one merge both
+        # insert into the same `images:` block and two insertions at one anchor conflict
+        # textually even when the result is unambiguous.
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin main
+            git checkout --quiet --detach origin/main
+
+            python3 tools/pin_image.py \
+              --file "$VALUES_FILE" \
+              --service structurizr \
+              --image "$REGISTRY_PATH" \
+              --digest "$DIGEST"
+
+            git add "$VALUES_FILE"
+            if git diff --cached --quiet; then
+              echo "::notice::$VALUES_FILE already pins $DIGEST; nothing to commit"
+              exit 0
+            fi
+
+            git commit --quiet -m "Docs · pin $IMAGE to $DIGEST"
+            if git push --quiet origin HEAD:main; then
+              echo "pinned $IMAGE@$DIGEST in $VALUES_FILE"
+              exit 0
+            fi
+
+            echo "::warning::push rejected (attempt $attempt); re-pinning against the latest main"
+            sleep $((attempt * 3))
+          done
+
+          echo "::error::could not push the digest pin after 5 attempts"
+          exit 1
+
+      - name: prove the image is pullable without credentials
+        if: github.ref == 'refs/heads/main'
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io >/dev/null 2>&1 || true
+          if docker manifest inspect "${REGISTRY_PATH}@${DIGEST}" >/dev/null; then
+            echo "::notice::${IMAGE}@${DIGEST} pulls without credentials"
+          else
+            echo "::error::${IMAGE}@${DIGEST} is not anonymously pullable; the package is private"
+            exit 1
+          fi

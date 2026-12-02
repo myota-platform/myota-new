@@ -470,10 +470,14 @@ Full detail, including the addressing rules and the permission policies:
 Fleet workspace `myota` on the local K3s cluster, in namespace `myota-test` for
 the test environment and `myota` for production.
 
-| Environment | Namespace | Participant host | Admin host |
-| --- | --- | --- | --- |
-| test | `myota-test` | `myota-test.ea7klk.es` | `myota-admin-test.ea7klk.es` |
-| production | `myota` | — | — |
+| Environment | Namespace | Participant host | Admin host | C4 model |
+| --- | --- | --- | --- | --- |
+| test | `myota-test` | `myota-test.ea7klk.es` | `myota-admin-test.ea7klk.es` | `myota-test-struct.ea7klk.es` |
+| production | `myota` | — | — | — |
+
+The C4 model is published as a static export of
+[structurizr/workspace.dsl](structurizr/workspace.dsl); see
+[structurizr/README.md](structurizr/README.md#published-httpsmyota-test-structea7klkes).
 
 Participant and admin are always a **pair of hostnames**, never one host with two
 audiences behind a path — the same convention as `aprs.ea7klk.es` and

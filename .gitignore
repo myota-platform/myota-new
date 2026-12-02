@@ -22,3 +22,4 @@ bin/
 __pycache__/
 *.py[cod]
 .venv/
+apps/structurizr/site/

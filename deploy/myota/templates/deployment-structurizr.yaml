@@ -1,0 +1,140 @@
+{{- /*
+The C4 model, served as a static site.
+
+One Deployment, one Service, one IngressRoute — the same shape as the front ends, because it is
+one: a static tree in nginx with the root filesystem read-only. What differs is where the tree
+comes from. The image is built from `structurizr-cli export -format static` run over
+`docs/architecture/structurizr/workspace.dsl` (`.github/workflows/structurizr-site.yml`), so the
+site on this host cannot be older than the model in the repository.
+
+It is **not** a front end and takes no `/v1` route: the model's host serves diagrams and nothing
+else. `web.ingress` does not know about it, and the gateway does not route to it.
+
+`referrer-policy: no-referrer` in the image's own nginx.conf, unlike the console and the
+participant app: nothing here draws a map from a third-party tile server, so there is no policy
+that requires a Referer.
+*/ -}}
+{{- if .Values.structurizr.enabled }}
+{{- $image := index .Values.images "structurizr" }}
+{{- if not $image }}
+{{- fail "images.structurizr is required when structurizr.enabled" }}
+{{- end }}
+{{- if not .Values.structurizr.host }}
+{{- fail "structurizr.host is required when structurizr.enabled" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: structurizr
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: structurizr
+spec:
+  replicas: {{ .Values.structurizr.replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: structurizr
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: structurizr
+        {{- include "myota.labels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: site
+          image: {{ $image }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          # nginx writes its pid and temporary files under /var/run, /var/cache/nginx and /tmp;
+          # the emptyDirs are what let the root filesystem stay read-only.
+          volumeMounts:
+            - name: cache
+              mountPath: /var/cache/nginx
+            - name: run
+              mountPath: /var/run
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.structurizr.resources | nindent 12 }}
+      volumes:
+        - name: cache
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: structurizr
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: structurizr
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: structurizr
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: structurizr
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: structurizr
+  annotations:
+    # A route is cheap to recreate and expensive to lose silently during a rollback: the
+    # hostname stops answering while the certificate stays in Traefik's store. The same reason
+    # the front ends' routes carry it.
+    helm.sh/resource-policy: keep
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`{{ .Values.structurizr.host }}`)
+      services:
+        - name: structurizr
+          port: 8080
+  tls:
+    certResolver: acmeresolver
+{{- end }}

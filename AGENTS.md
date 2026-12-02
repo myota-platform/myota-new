@@ -464,6 +464,13 @@ specific binary; otherwise an already-downloaded build is discovered.
   | Environment | Namespace | Fleet bundle | Participant host | Admin host |
   | --- | --- | --- | --- | --- |
   | **test** | `myota-test` | `deploy/fleet/myota-test/` | `myota-test.ea7klk.es` | `myota-admin-test.ea7klk.es` |
+
+  The C4 model is published beside them at **`myota-test-struct.ea7klk.es`** — a static
+  export of `docs/architecture/structurizr/workspace.dsl`, built by
+  `.github/workflows/structurizr-site.yml` and deployed by
+  `deploy/myota/templates/deployment-structurizr.yaml`. It is documentation, not a service:
+  no database, no API, and no `/v1` route. A model change reaches that host only through the
+  image, so the diagrams there are always the model of the commit that built them.
   | production | `myota` | `deploy/fleet/myota/` | not yet | not yet |
 
   Production's namespace has the same name as the workspace itself — accepted, with the
