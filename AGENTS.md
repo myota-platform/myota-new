@@ -491,8 +491,24 @@ specific binary; otherwise an already-downloaded build is discovered.
   `helm rollback <last deployed>` → delete the `pending-*` release Secret → delete the Deployment →
   bump `forceSyncGeneration`. Never `helm uninstall`: it is the one operation that would take the
   databases with it, which `keepResources` and the Namespace's `keep` policy exist to prevent.
-  `tools/check_fleet_bundles.py` fails when a bundle drops `atomic`; X30 carries the watchdog that
-  would make the recovery automatic.
+  `tools/check_fleet_bundles.py` fails when a bundle drops `atomic`.
+- **A release stuck `pending-*` is cleared by the watchdog, not by the next available person**
+  ([ADR-0029](docs/decisions/0029-a-stuck-release-is-cleared-by-a-watchdog.md)). `fleet-watchdog`
+  is a CronJob in the release namespace, every ten minutes, that deletes the **newest** revision of
+  any release still `pending-install`, `pending-upgrade` or `pending-rollback` past
+  `watchdog.minAgeSeconds` (1200, tied to `timeoutSeconds: 900`). It **deletes the record rather than
+  rolling back** — a rollback needs write access to every workload in the namespace, deleting one
+  Secret needs `delete` on secrets, and the next Fleet sync applies the corrected bundle anyway.
+  `watchdog.dryRun` defaults to **true** and so does an absent `WATCHDOG_DRY_RUN`: a
+  misconfigured watchdog must do nothing, never delete release history. Its ServiceAccount can
+  `get`/`list`/`delete` **every secret in its namespace** — RBAC cannot scope `list` by label — so
+  that grant is the widest any workload holds over secrets here: do not widen it, do not add a
+  namespace to `watchdog.namespaces` without a Role written for it, and do not set
+  `watchdog.enabled: false` in a bundle (both checkers fail if you do).
+  `tools/check_fleet_bundles.py` fails when a bundle exists and its values do not enable the
+  watchdog; `deploy/fleet/README.md` "When a deploy fails" names the watchdog before `helm rollback`.
+  The manual runbook stays for the case the watchdog must not touch — a release whose
+  *replacement* is broken, which the watchdog would otherwise clear every twenty minutes.
 - **A published artifact never carries a secret, and a leaked one is deleted, not ignored.**
   `.helmignore` keeps `deploy/myota/secrets/` out of the chart and the `chart` job fails if a
   `secrets/` path is packaged; `.dockerignore` keeps `deploy/` out of the image build context.

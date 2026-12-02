@@ -1,0 +1,160 @@
+{{- /*
+The Fleet watchdog: clears a Helm release that Fleet left stuck mid-operation.
+
+## The failure
+
+A `helm upgrade --wait` that times out leaves the release record `pending-upgrade`. Helm then
+refuses every later operation with "another operation (install/upgrade/rollback) is in progress",
+Fleet cannot apply the corrected bundle over the unready workload, and the environment is wedged
+until somebody runs `helm rollback` by hand. Measured in X19 with `atomic: true` set —
+`atomic` narrows the window and does not close it (X30, ADR-0029).
+
+## What this deletes, and what it does not
+
+It deletes the **stale pending release record** in the namespace it runs in. It does not roll
+back: a rollback re-applies the previous revision's manifests and therefore needs write access to
+every resource in the namespace, while deleting one secret needs `delete` on secrets. Removing the
+record produces the state that is wanted anyway — the release is no longer pending, so the next
+Fleet sync applies the corrected bundle.
+
+## The permission, stated plainly
+
+The ServiceAccount can `get`, `list` and `delete` **secrets in this namespace**. Listing secrets
+is not scoped to Helm's by RBAC (a `resourceNames` list cannot constrain a `list`), so this is a
+real grant: anything running as this account can read every secret here. It is a CronJob image
+with no network listener, no shell and no mounted credentials, and the alternative — a role that
+can write Deployments, StatefulSets and ConfigMaps — is far wider. The narrower grant that would
+close this is a validating admission policy or a dedicated namespace for release records; neither
+exists here yet, and X30 records the trade.
+
+## Why the threshold is twenty minutes
+
+`timeoutSeconds` is 900 in every bundle, so a release still pending at twenty minutes is not slow,
+it is stuck. Shorter would fight a migration that is legitimately slow; longer leaves the
+environment wedged for the extra time.
+
+## Why dry run is the default
+
+`watchdog.dryRun` defaults to `true` in the values file and the program treats an absent variable
+as dry run. A chart rendered without an explicit decision therefore logs what it would do and
+touches nothing — the failure mode of a misconfigured watchdog has to be "did nothing", not
+"deleted release history".
+*/ -}}
+{{- if .Values.watchdog.enabled }}
+{{- /*
+Rendered through `default dict`: the base chart ships no `images:` block at all (each environment
+pins digests in its own values file), so a bare `.Values.images.watchdog` dereferences nil and the
+whole template fails — including for `check_deploy`, whose base render is exactly that case.
+*/ -}}
+{{- $images := .Values.images | default dict }}
+{{- if not $images.watchdog }}
+{{- fail "images.watchdog is required when watchdog.enabled" }}
+{{- end }}
+{{- $watchdog := .Values.watchdog }}
+{{- /*
+`default` treats false and 0 as empty, so `dryRun: false` and `minAgeSeconds: 0` — both meaningful
+settings — would be replaced by the defaults. Resolve each explicitly, once, before the manifest.
+*/ -}}
+{{- $dryRun := true }}
+{{- if hasKey $watchdog "dryRun" }}{{ $dryRun = $watchdog.dryRun }}{{ end }}
+{{- $minAgeSeconds := 1200 }}
+{{- if hasKey $watchdog "minAgeSeconds" }}{{ $minAgeSeconds = $watchdog.minAgeSeconds }}{{ end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fleet-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: fleet-watchdog
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fleet-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: fleet-watchdog
+rules:
+  # Helm's release records. `list` cannot be narrowed to the records by name — RBAC filters
+  # `list` by resource, not by label — so the grant is every secret in this namespace. See the
+  # template comment: this is the cheap half of the trade, and the expensive half would be
+  # permission to write workloads.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fleet-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: fleet-watchdog
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fleet-watchdog
+subjects:
+  - kind: ServiceAccount
+    name: fleet-watchdog
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fleet-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/name: fleet-watchdog
+spec:
+  schedule: {{ $watchdog.schedule | quote }}
+  concurrencyPolicy: Forbid
+  # A missed run is skipped, not replayed in a burst after the API server was away. Deleting a
+  # backlog of locks one after another is not more correct than deleting one.
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 12
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: fleet-watchdog
+            myota.role: maintenance
+            {{- include "myota.labels" . | nindent 12 }}
+        spec:
+          serviceAccountName: fleet-watchdog
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: watchdog
+              image: {{ $images.watchdog }}
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: WATCHDOG_NAMESPACES
+                  value: {{ join "," ($watchdog.namespaces | default (list .Release.Namespace)) | quote }}
+                # `default` would treat an explicit `dryRun: false` and `minAgeSeconds: 0` as
+                # empty and silently restore the defaults; hasKey distinguishes absent from zero.
+                - name: WATCHDOG_MIN_AGE_SECONDS
+                  value: {{ $minAgeSeconds | quote }}
+                - name: WATCHDOG_DRY_RUN
+                  value: {{ $dryRun | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml ($watchdog.resources | default (dict "requests" (dict "cpu" "10m" "memory" "48Mi") "limits" (dict "memory" "128Mi"))) | nindent 16 }}
+{{- end }}

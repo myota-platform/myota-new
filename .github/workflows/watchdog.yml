@@ -1,0 +1,41 @@
+# The Fleet watchdog (Go). One program, no database, no contract.
+#
+# Its triggers are its own sources and the chart that deploys it — not `contracts/**`, because it
+# implements no route, and not `apps/core/**`, because a change there cannot change what this
+# does. That is the sparse-CI rule: a component rebuilds when the thing it is changes.
+name: watchdog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.dockerignore'
+      - 'apps/watchdog/**'
+      - 'deploy/myota/templates/cronjob-watchdog.yaml'
+      - 'deploy/myota/values.yaml'
+      - '.github/workflows/watchdog.yml'
+      - '.github/workflows/_service-go.yml'
+  pull_request:
+    paths:
+      - '.dockerignore'
+      - 'apps/watchdog/**'
+      - 'deploy/myota/templates/cronjob-watchdog.yaml'
+      - 'deploy/myota/values.yaml'
+      - '.github/workflows/watchdog.yml'
+      - '.github/workflows/_service-go.yml'
+
+concurrency:
+  group: watchdog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  service:
+    uses: ./.github/workflows/_service-go.yml
+    permissions:
+      contents: write
+      packages: write
+    with:
+      key: X30
+      image: myota-new-watchdog
+      path: apps/watchdog
+      publish: ${{ github.ref == 'refs/heads/main' }}

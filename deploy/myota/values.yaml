@@ -407,6 +407,35 @@ api:
   exactPaths:
     - /openapi.json
 
+# The Fleet watchdog: clears a Helm release that Fleet left stuck mid-operation (X30,
+# ADR-0029). Without it a failed upgrade leaves the release `pending-upgrade`, Helm refuses every
+# later operation, and the environment waits for a person with `helm rollback`.
+#
+# **Off in the chart's own defaults, on in every environment.** The base chart ships no `images:`
+# block at all — each environment pins digests in its own values file — so a chart rendered with
+# nothing but these defaults has no watchdog image to run and the template fails rather than
+# rendering a CronJob that cannot pull. `tools/check_fleet_bundles.py` fails when a bundle exists
+# and its values do not set `watchdog.enabled: true`, so "off by default" cannot become "off in
+# the environment".
+watchdog:
+  enabled: false
+  # Every ten minutes. The threshold inside the program is what decides, not the schedule.
+  schedule: "*/10 * * * *"
+  # Twenty minutes: longer than any bundle's `timeoutSeconds` (900), so a migration that is
+  # legitimately slow is never touched.
+  minAgeSeconds: 1200
+  # **Dry run by default.** A watchdog that acts on a chart rendered without an explicit
+  # decision is a watchdog that can delete release history by misconfiguration; the failure mode
+  # has to be "did nothing".
+  dryRun: true
+  # The namespace it guards. Defaults to the release namespace; a deployment that also owns
+  # another namespace lists it here, and needs a Role in that namespace too.
+  namespaces: []
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 128Mi}
+
+
 web:
   # One entry per front end. `placeholder: true` renders the nginx page that proves the
   # hostname, the certificate and the route before the application exists; `false`

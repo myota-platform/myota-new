@@ -164,6 +164,8 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
                     infrastructureNode sopsSecrets "SOPS-encrypted secrets under deploy/myota/secrets. Applied by an operator step, never reconciled, because an automated sync that can decrypt is an automated sync that can leak." "SOPS + age"
                     infrastructureNode signingSecret "myota-core-signing: the Ed25519 seed that signs access and service tokens, and the AES-256-GCM key that encrypts TOTP seeds at rest. Read only by core; the gateway fetches the public half as a JWKS." "Kubernetes Secret"
                     infrastructureNode serviceClients "myota-core-service-clients: one credential per calling service, exchanged for a 60-second service token. Absent means no service may call an internal endpoint." "Kubernetes Secret"
+                    infrastructureNode releaseRecords "Helm release records: one Secret per revision, written by Helm and read only for its labels (owner, status, name, version). Deleting the newest record of a release left pending past twenty minutes is what frees the release." "Kubernetes Secret"
+                    infrastructureNode fleetWatchdog "fleet-watchdog: a CronJob every ten minutes that deletes a release record stuck pending-install, pending-upgrade or pending-rollback (ADR-0029). Deletes rather than rolls back, because a rollback needs write access to every workload in the namespace. Dry run by default in both the chart and the program." "Go 1.24, client-go"
 
                     containerInstance gateway
                     containerInstance core
@@ -180,6 +182,12 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             }
         }
     }
+
+    // The watchdog and the release records are deployment-only nodes, and this Structurizr
+    // version cannot resolve a relationship between them ("source element does not exist" at
+    // every position tried, including hierarchical identifiers). The two nodes and their
+    // descriptions carry the fact; the repair flow is a Mermaid diagram in the architecture
+    // README, which is the other half of the rule in §13.
 
     // ----------------------------------------------------------------------
     // Views

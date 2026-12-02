@@ -502,6 +502,45 @@ Configuration comes from ConfigMaps; secrets from SOPS-encrypted files applied
 by an operator workflow. Sealed Secrets is not used — see
 [secrets-and-config.md](secrets-and-config.md).
 
+### A release stuck mid-upgrade clears itself
+
+A `helm upgrade --wait` that Fleet abandons leaves the release record `pending-upgrade`, and Helm
+then refuses every later operation on it — so the corrected bundle cannot land and the environment
+waits for a person. `atomic: true` narrows that window; it does not close it (measured in X19 on
+Fleet v0.16.2). `fleet-watchdog` (ADR-0029) closes it:
+
+```mermaid
+flowchart TD
+    A[Fleet starts a helm upgrade] --> B{Helm's wait expires?}
+    B -- no --> C[revision deployed]
+    B -- yes --> D[newest revision left pending-upgrade]
+    D --> E[fleet-watchdog runs every 10 minutes]
+    E --> F{age >= watchdog.minAgeSeconds<br/>1200 s = 2 x timeoutSeconds}
+    F -- no --> G[a deploy in progress: leave it alone]
+    F -- yes --> H{dryRun?}
+    H -- true --> I[log: would clear a stuck release]
+    H -- false --> J[delete the pending Secret]
+    J --> K[log: cleared 1]
+    K --> L[next Fleet sync installs<br/>no helm rollback, no person]
+    C --> E
+```
+
+- **It deletes the record; it does not roll back.** A rollback re-applies the previous revision's
+  manifests and needs write access to every workload in the namespace. Deleting one Secret needs
+  `delete` on secrets, and the state that results — no pending record — is the one the next sync
+  needs anyway.
+- **Only the newest revision per release, and only the three `pending-*` statuses.** A record with
+  no `status` label is skipped: the decision is about a state, and an unknown state is not a stuck
+  one.
+- **Dry run is the default in the chart and in the program.** An absent `WATCHDOG_DRY_RUN` means
+  "do not act", so a misconfigured watchdog is a watchdog that did nothing.
+- **Its ServiceAccount can `get`, `list` and `delete` every Secret in the namespace.** RBAC cannot
+  scope `list` by label, so Helm's records cannot be singled out. That is the cost of the decision
+  and it is why the grant is written down rather than assumed; the workload has no listener, no
+  shell, a read-only root filesystem and runs non-root.
+- **The runbook stays** for the case the watchdog must not touch: a release whose *replacement* is
+  broken would otherwise be cleared every twenty minutes while Fleet retries it.
+
 ## Non-goals
 
 Deliberately not carried forward:

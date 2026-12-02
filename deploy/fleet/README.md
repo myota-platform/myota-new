@@ -142,6 +142,33 @@ still wedges the environment; `atomic` narrows the window, it does not close it.
 the recovery below is what clears it, and the next sync then deploys the corrected revision with
 no further step — measured: one `helm rollback`, then `forceSyncGeneration`, then `1/1`.
 
+### First: the watchdog may have cleared it already
+
+`fleet-watchdog` (ADR-0029) runs in the release namespace every ten minutes and deletes the newest
+revision of any release left `pending-*` for more than twenty minutes. Check before reaching for
+`helm rollback`:
+
+```sh
+kubectl -n $NS get cronjob fleet-watchdog
+kubectl -n $NS get jobs -l app.kubernetes.io/name=fleet-watchdog \
+  --sort-by=.metadata.creationTimestamp | tail -3
+kubectl -n $NS logs job/$(kubectl -n $NS get jobs -l app.kubernetes.io/name=fleet-watchdog \
+  --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[-1:].metadata.name}')
+```
+
+A line `watchdog finished … "cleared":1` means it deleted the record and the next Fleet sync is
+already free to apply the corrected bundle — go to step 4 (`forceSyncGeneration`) and stop.
+
+**It is in dry run until an environment says otherwise.** `watchdog.dryRun: true` is the chart's
+default, and a line `would clear a stuck release` is the watchdog telling you it found the same
+record you are about to look at. Flip it to `false` in `deploy/fleet/<env>/values.yaml` only after
+the acceptance run recorded in X30.
+
+**When not to wait for it.** If the *replacement* revision is what is broken — an image that will
+never pull — the watchdog will clear the record every twenty minutes and Fleet will keep retrying a
+bundle that cannot become ready. Fix the bundle first, then force a sync; the watchdog handling the
+stale record is what makes that possible without a person.
+
 ### The recovery, in order, if a release is ever stuck
 
 Stop and read `helm history` first: it says whether the last revision is `pending-upgrade`,
@@ -160,7 +187,9 @@ If `rollback` itself refuses because a pending operation holds the release:
 ```sh
 # 2. Delete the pending release record. This changes no workload — the Secret only records the
 #    release state, and the resources it names are already applied by Fleet. It is the step that
-#    looks destructive and is not.
+#    looks destructive and is not, and it is the step `fleet-watchdog` performs on its own after
+#    twenty minutes (ADR-0029). Run it by hand when you are here now and the watchdog is in dry
+#    run, or when the rollback above was refused.
 kubectl -n $NS delete secret -l owner=helm,status=pending-upgrade
 helm -n $NS status myota                  # now `deployed`
 ```
