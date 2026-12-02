@@ -237,9 +237,13 @@ and [messaging.md](docs/architecture/messaging.md).
 - Work that must survive a restart is persisted before it is acked: an
   `ops.job` row in the owning database, then a worker claim. There is no queue
   server; `FOR UPDATE SKIP LOCKED` is the claim.
-- One job table with a `kind` discriminator: `import.preprocess`, `import.fetch`,
-  `entity.enrich`, `entity.delete`, `notification.send`, `award.evaluate`,
-  `account.retention`. Do not add a per-feature queue table.
+- One job table with a `kind` discriminator. The kinds that exist are
+  `import.preprocess`, `import.publish`, `import.refresh` (geodata),
+  `notification.send`, `import.notify` (core) and `award.evaluate` (activity) — six, each
+  with one writer and one worker, listed with both in `messaging.md`. There is no
+  `import.fetch`, `entity.enrich`, `entity.delete` or `account.retention`: an earlier draft
+  named them and no code ever wrote one. Do not add a per-feature queue table or a kind
+  without a writer.
 - Workers are idempotent and safe to run concurrently. A job carries its own
   identifier, attempt count, lease, and status.
 - Restarting or rescheduling any pod must never lose or duplicate an effect.

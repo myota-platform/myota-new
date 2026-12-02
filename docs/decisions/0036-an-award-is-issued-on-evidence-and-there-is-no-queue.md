@@ -8,9 +8,10 @@ them.
 
 ## Context
 
-`contracts/activity.openapi.yaml` declared four administrator operations over `award_request`:
-`GET /v1/admin/award-requests`, `POST …/{id}/approve`, `POST …/{id}/issue`,
-`POST …/{id}/reject`. None was routed, and `tools/contract_route_gaps.txt` carried them with the
+`contracts/activity.openapi.yaml` used to declare four administrator operations over
+`award_request`, all since removed — `GET /v1/admin/award-requests`, and `POST
+…/{id}/approve`, `…/issue`, `…/reject`. None was ever routed, and
+`tools/contract_route_gaps.txt` carried them with the
 note *"ADR-0018 says approve and reject are unused because a satisfied request issues
 immediately; the states still exist"*.
 

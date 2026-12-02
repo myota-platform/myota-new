@@ -51,9 +51,9 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
             gateway = container "API Gateway" "Single entry point. Holds the composed OpenAPI contract, serves the playground at /docs, routes by prefix, and enforces the session audience against the route class. Stateless; no database." "Go 1.24, Chi"
 
-            core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger with its operator surfaces (ledger, suppressions, redrive). Also the audit trail and administrator sessions. Two Deployments from one image: core serves HTTP, core-worker claims notification.send jobs and delivers. A relay mode is planned and not built." "Rust 2024, Axum, SQLx"
-            geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_ASMVT, source adapters and imports, conflation, review, and provenance. Also proposals: the one write path a participant has, a request for review that an administrator decides. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
-            activity = container "activity" "Activations, live QSO logging, award definitions, evaluation and issuance (issued on evidence: no approver and no queue — ADR-0036), statistics, and the two ways a wrong contact stops being wrong: a direct edit while the activation is open, and a recorded correction decision after it closes. Verifies participant tokens itself, from core's published keys; writes award certificates to the records bucket." "Go 1.24, net/http, pgx"
+            core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger with its operator surfaces (ledger, suppressions, redrive). Also the audit trail and administrator sessions. Four Deployments from one image by argument: `core` serves HTTP, `core worker` claims notification.send jobs and delivers, `core relay` publishes this service's outbox, `core puller` consumes a peer's feed (import.notify) and `core prune` runs as a nightly CronJob." "Rust 2024, Axum, SQLx"
+            geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_ASMVT, source adapters and imports, conflation, review, and provenance. Also proposals: the one write path a participant has, a request for review that an administrator decides. PostGIS lives only here. Three Deployments from one image: `geodata` serves HTTP, `geodata worker` runs imports and the schedule tick, `geodata relay` publishes the outbox." "Rust 2024, Axum, SQLx, geozero"
+            activity = container "activity" "Activations, live QSO logging, award definitions, evaluation and issuance (issued on evidence: no approver and no queue — ADR-0036), statistics, and the two ways a wrong contact stops being wrong: a direct edit while the activation is open, and a recorded correction decision after it closes. Verifies participant tokens itself, from core's published keys; writes award certificates to the records bucket. Three Deployments from one image: `activity` serves HTTP, `activity worker` claims award.evaluate jobs, `activity relay` publishes the outbox." "Go 1.24, net/http, pgx"
 
             adminWeb = container "Admin Console" "Operator interface: sign-in with a second factor, imports and review, programmes and awards, identity administration. Holds no token in storage: the refresh credential is an HttpOnly cookie and the access token lives in memory." "Vue 3, Vite" "Static"
             participantWeb = container "Participant App" "Participant interface: discover, map, live activation, awards." "Svelte 5, Vite" "Static"
@@ -168,10 +168,21 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
                     infrastructureNode fleetWatchdog "fleet-watchdog: a CronJob every ten minutes that deletes a release record stuck pending-install, pending-upgrade or pending-rollback (ADR-0029). Deletes rather than rolls back, because a rollback needs write access to every workload in the namespace. Dry run by default in both the chart and the program." "Go 1.24, client-go"
 
                     containerInstance gateway
+
                     containerInstance core
-                    coreWorker = containerInstance core "worker" "Sends the mail api queued: claims notification.send, renders the template, records the attempt."
-                    geodataWorker = containerInstance geodata "Runs imports and, on every tick, turns a due `import_schedule` row into one `import.refresh` job — the slot is claimed through ops.job's unique (kind, scheduled_for) index, so several replicas produce one job."
+                    coreWorker = containerInstance core "worker" "Claims notification.send: renders the template, sends it, records the attempt."
+                    coreRelay = containerInstance core "relay" "Publishes this service's outbox events, then idles."
+                    corePuller = containerInstance core "puller" "Consumes geodata's event feed into import.notify jobs, one cursor."
+                    corePrune = containerInstance core "prune" "Nightly CronJob: deletes expired rows in bounded batches (retention.md)."
+
+                    containerInstance geodata
+                    geodataWorker = containerInstance geodata "worker" "Runs imports, and on every tick turns a due import_schedule row into one import.refresh job — the slot is claimed through ops.job's unique (kind, scheduled_for) index."
+                    geodataRelay = containerInstance geodata "relay" "Publishes this service's outbox events."
+
                     containerInstance activity
+                    activityWorker = containerInstance activity "worker" "Claims award.evaluate and keeps progress current after a close or a correction."
+                    activityRelay = containerInstance activity "relay" "Publishes this service's outbox events."
+
                     containerInstance adminWeb
                     containerInstance participantWeb
 
@@ -263,7 +274,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             core -> coreDb "Commits account, token and notification in one transaction"
             core -> smtp "Sends account-verify.v1 with a single-use link"
             participant -> participantWeb "Clicks the link in the mail"
-            participantWeb -> gateway "GET /v1/auth/verify?t=..."
+            participantWeb -> gateway "POST /v1/auth/verify-email with the token from the link"
             gateway -> core "Redeems the token: purpose and address checked, marked used"
             core -> coreDb "account.status becomes active, session issued"
             core -> smtp "Sends account-welcome.v1"

@@ -111,15 +111,27 @@ row in `ops.job` in the owning database:
 ```
 ops.job
   id            uuid
-  kind          text      import.preprocess · import.fetch · entity.enrich
-                          entity.delete · notification.send · award.evaluate
-                          account.retention
+  kind          text      import.preprocess · import.publish · import.refresh
+                          import.notify · notification.send · award.evaluate
   payload       jsonb
   state         queued | leased | done | dead
   attempt       int
   lease_until   timestamptz
   available_at  timestamptz
 ```
+
+| Kind | Written by | Claimed by |
+| --- | --- | --- |
+| `import.preprocess` | `geodata` — upload complete, or a refresh | `geodata-worker` |
+| `import.publish` | `geodata` — a review queue approved for promotion | `geodata-worker` |
+| `import.refresh` | `geodata` — the schedule tick, one per due slot | `geodata-worker` |
+| `import.notify` | `core` — `geodata.import.completed.v1`, pulled | `core-worker` |
+| `notification.send` | `core` — the ledger, in the domain transaction | `core-worker` |
+| `award.evaluate` | `activity` — a closed activation, or an approved correction | `activity-worker` |
+
+Six kinds, one claim loop each. There is no `import.fetch`, `entity.enrich`,
+`entity.delete` or `account.retention`: an earlier draft listed them and no code ever
+wrote one. Deletion is a synchronous `POST /v1/entities/{id}/retire`, not a job.
 
 Workers claim with `FOR UPDATE SKIP LOCKED`, which is exactly what JetStream's
 durable pull consumer was doing, minus the server:

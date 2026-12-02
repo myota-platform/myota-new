@@ -1188,6 +1188,50 @@ paths:
           $ref: '../shared/components.yaml#/components/responses/ProblemNotFound'
 
   /v1/admin/awards:
+    get:
+      operationId: activity.adminAwards.list
+      summary: List award definitions
+      description: >-
+        Scope `awards.manage`. Every definition, drafts and active alike, because an
+        administrator editing one needs to see the others; an optional `programmeId`
+        narrows the list. Served since P6 and declared here only now — a route the
+        contract does not carry is a route no generated client can find.
+      tags: [awards]
+      security:
+        - adminBearer: []
+        - adminSession: []
+      parameters:
+        - name: programmeId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The definitions, in code order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AwardDefinitionPage'
+              example:
+                items:
+                  - id: 8a1d4f62-5b9c-4e37-9d08-2c6e1b7a4f95
+                    programmeId: 7d2c9e14-3b6a-4f28-8c05-1e9a3d7b6f42
+                    code: explorer-50
+                    name: Explorer 50
+                    rules:
+                      type: at_least
+                      count: 50
+                      of:
+                        type: distinct_entities
+                    status: active
+                    version: 2
+                nextCursor: null
+        '401':
+          $ref: '../shared/components.yaml#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '../shared/components.yaml#/components/responses/ProblemForbidden'
     post:
       operationId: activity.adminAwards.create
       summary: Create an award definition

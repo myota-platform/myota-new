@@ -191,17 +191,23 @@ boundary and released. They are compatible with transaction pooling.
 
 ## Per-workload scaling profile
 
-| Workload | Replicas | Scales by | Bottleneck when scaled | Signal to scale on |
+| Workload | Configured (test) | Ceiling | Scales by | Bottleneck at the ceiling |
 | --- | --- | --- | --- | --- |
-| `gateway` | 2–10 | CPU | network, TLS at Traefik | request rate, p99 |
-| `*-api` | 2–20 | CPU | Postgres connections (pooler) | p99 latency, in-flight |
-| `*-worker` | 2–20 | job lease | CPU (geodata), DB (core, activity) | queue depth, job age |
-| `*-relay` | 1–32 | partition lease | `PARTITIONS` constant | outbox backlog, oldest unpublished age |
-| `admin-web` | 2–10 | trivial | none | request rate |
-| `participant-web` | 2–20 | trivial | none | request rate |
+| `gateway` | 2 | 10 | CPU | network, TLS at Traefik |
+| `core`, `geodata`, `activity` | 2 each | 20 | CPU | Postgres connections (pooler) |
+| `*-worker` | 1 each | 20 | job lease | CPU (geodata), DB (core, activity) |
+| `*-relay` | 1 each | 32 | partition lease | `PARTITIONS` constant |
+| `core-puller` | 1 | 1 | — | one puller per feed; a second is a cursor race, not throughput |
+| `admin-web` | 2 | 10 | trivial | none |
+| `participant-web` | 2 | 20 | trivial | none |
 
-Upper bounds are configuration, not physics: they are the replica counts at which
-the next bottleneck appears, and each has a documented next step.
+**The configured counts are fixed, not autoscaled.** The chart sets `replicas` per
+workload and there is no `HorizontalPodAutoscaler` anywhere in it, so raising one is a
+value change and a deploy. The *ceiling* column is what the design supports: above it
+a different bottleneck appears, and each has a documented next step. An earlier
+version of this table printed a single range per row, which read as "autoscaled
+between these two numbers" — it is not, and the difference matters to anyone sizing
+an environment.
 
 ## Front ends scale trivially, and that is the point
 
@@ -262,21 +268,31 @@ POST /v1/imports/{id}/complete   → API verifies size + checksum, enqueues the 
 The API's CPU cost per upload becomes independent of file size. This is the single
 largest scaling improvement to the geodata path.
 
-## Autoscaling
+## Autoscaling — designed, not deployed
 
-Metrics that are already exposed and are the right HPA inputs:
+**No HPA exists today.** The chart sets fixed replica counts, and the only metrics
+endpoint in the platform is the gateway's own (`/metrics`, HTTP counters). The job
+and outbox metrics an HPA would need are **not exposed**: `ops_job_queued` and
+`outbox_unpublished_age_seconds` appear nowhere in the code. This section is the
+plan and the reasoning, kept because it is the shape the next chunk should take.
 
-| Workload | HPA metric | Target | Notes |
+| Workload | Proposed metric | Target | Why that signal |
 | --- | --- | --- | --- |
 | `gateway` | CPU | 60% | thin proxy, CPU tracks throughput |
 | `*-api` | CPU + in-flight requests | 65% / 50 | in-flight catches queueing before CPU does |
 | `*-worker` | `ops_job_queued` | > 50 per replica | queue depth, not CPU — a big import pins one core |
-| `*-relay` | `outbox_unpublished_age_seconds` | > 30 s | scale out until backlog clears, capped at `PARTITIONS` |
+| `*-relay` | `outbox_unpublished_age_seconds` | > 30 s | scale out until the backlog clears, capped at `PARTITIONS` |
 | `*-web` | CPU | 70% | static serving is CPU-cheap |
 
-`geodata-worker` needs one extra rule: it is memory-bound, not CPU-bound, and a
-single import can legitimately use 1.5 GiB. Its HPA scales on queue depth with a
-**floor of 2 replicas**, so one long import never blocks the queue entirely.
+`geodata-worker` needs one extra rule when it comes: it is memory-bound, not
+CPU-bound, and a single import can legitimately use 1.5 GiB. Its HPA should scale on
+queue depth with a **floor of 2 replicas**, so one long import never blocks the queue
+entirely.
+
+The work to make this real, in order: expose `ops_job_queued` and
+`outbox_unpublished_age_seconds` from each service's `/metrics` (only the gateway has
+one), then add the `HorizontalPodAutoscaler` objects to the chart keyed on the values
+above. Until both exist, scaling a workload is a `replicas` change.
 
 ## Validation
 

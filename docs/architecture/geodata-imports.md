@@ -445,20 +445,24 @@ There is no stream and no durable consumer. The job row is written in the same
 transaction that creates the import run, and workers claim it with `SKIP LOCKED`,
 so N replicas take disjoint work and a crashed replica's lease simply expires.
 
-The legacy system had four durable consumers on one JetStream stream
-(`preprocess`, `promotion`, `entity-delete`, `location-enrichment`) with separate
-code paths for each. Here all four are job kinds on `ops.job`, dispatched through
-the same claim loop and distinguished by a `kind` column:
+The legacy system had four durable consumers on one JetStream stream with separate
+code paths for each. Here they are job kinds on `ops.job`, dispatched through the
+same claim loop and distinguished by a `kind` column:
 
 | Job kind | Trigger | Typical duration |
 | --- | --- | --- |
-| `import.preprocess` | upload complete | 30 s – 20 min |
-| `entity.enrich` | location enrichment request | 1 – 60 s |
-| `entity.delete` | deletion request | 1 – 30 s |
-| `import.fetch` | refresh schedule fires | 10 s – 5 min |
+| `import.preprocess` | upload completes, or a refresh opens a run | 30 s – 20 min |
+| `import.publish` | a reviewer promotes a run's candidates | 1 s – 2 min |
+| `import.refresh` | a `import_schedule` slot is due (ADR-0034) | instant — it only opens the run |
 
-One consumer loop, four handlers. Leases, heartbeats, attempt counts, and
-dead-lettering exist once.
+One consumer loop, three handlers in this service. Leases, heartbeats, attempt
+counts, and dead-lettering exist once.
+
+There is no `entity.enrich`, `entity.delete` or `import.fetch` kind. An earlier
+draft of this page listed them as the legacy names mapped onto `ops.job`; no code
+ever wrote one. `entity.enrich` and `entity.delete` would have needed handlers that
+do not exist, and a refresh is `import.refresh` — the naming is the schedule's, not
+the fetch's, because the job opens a run and the worker fetches inside it.
 
 ## Worker capacity
 
@@ -502,13 +506,16 @@ exist; anything else waits for review. This replaces the separate
 
 ## Deletion
 
-Deleting an entity is an `activity`-visible event, so it is a two-phase job:
+`POST /v1/entities/{entityId}/retire` retires an entity **synchronously**, in one
+transaction: `status = 'retired'`, `retired_at = now()`, an audit row, and
+`geodata.entity.retired.v1` on the outbox. `activity` consumes that event and stops
+offering the place for activation. Retiring a retired entity is idempotent and
+publishes no second event, because the fact did not change.
 
-1. `activity` is asked for the impact (activation and QSO counts referencing the
-   entity) through its API;
-2. the entity is soft-retired, `geodata.entity.retired.v1` is published, and
-   `activity` detaches references.
-
-A hard delete runs only after the retention window and only with no remaining
-references. The legacy `entity-deletion-jobs` endpoints map onto `ops.job` with
-`kind = entity.delete`.
+**There is no hard delete, and no `entity.delete` job.** An earlier draft described a
+two-phase deletion — ask `activity` for the impact, soft-retire, then hard-delete
+after a retention window — with `kind = entity.delete` on `ops.job`. Nothing
+implements it: there is no impact endpoint on `activity` and no handler for the kind.
+A retired entity therefore stays in the catalogue, hidden from participants, which is
+the deliberate trade: a hard delete would have to answer what happens to the
+activations that cite it, and that answer does not exist yet.

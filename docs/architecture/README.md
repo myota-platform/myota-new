@@ -480,12 +480,16 @@ audiences behind a path — the same convention as `aprs.ea7klk.es` and
 `aprs-admin.ea7klk.es`.
 
 ```
-gateway            2–10   stateless; Traefik owns rate limiting and retries
-core-api           2–20   core-worker    2–20   core-relay     1–32
-geodata-api        2–20   geodata-worker  2–20   geodata-relay  1–32
-activity-api       2–20   activity-worker 1–20   activity-relay 1–32
-admin-web          2–10   participant-web 2–20
+gateway            2      stateless; Traefik owns rate limiting and retries
+core               2      core-worker    1      core-relay     1   core-puller 1
+geodata            2      geodata-worker 1      geodata-relay  1
+activity           2      activity-worker 1     activity-relay 1
+admin-web          2      participant-web 2
 ```
+
+Replica counts are **fixed values in the chart**, not autoscaled — there is no HPA.
+The ceiling each workload supports, and the reason for it, is in
+[scaling.md](scaling.md); raising a count is a value change and a deploy.
 
 **Every workload is horizontally scalable with no session affinity.** Any replica
 serves any request; killing one is invisible. The mechanisms — partition-leased

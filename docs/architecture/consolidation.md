@@ -12,18 +12,20 @@ simplification, what it replaces, and what it costs.
 | `identity` | `core-api` |
 | `programmes` | `core-api` (same service — see below) |
 | `activity` | `activity-api` |
-| `activity-notifications` | `activity-worker` (one job kind) |
+| `activity-notifications` | `activity-worker` (job kind `award.evaluate`) |
 | `activity-worker` | `activity-worker` |
 | `geodata` | `geodata-api` |
-| `geodata-importer` | `geodata-worker` (job kind `import.fetch`) |
+| `geodata-importer` | `geodata-worker` (job kinds `import.preprocess`, `import.publish`, `import.refresh`) |
 | `geodata-worker` | `geodata-worker` |
 | `email-worker` | `core-worker` (job kind `notification.send`) |
-| `identity-maintenance` | `core-worker` (job kind `account.retention`) |
+| `identity-maintenance` | `core` `prune` mode — a nightly `CronJob`, not a job kind |
 | `outbox-worker` | relay mode in each service |
 
 Each of the removed applications existed to run one loop. `activity-notifications`
 consumed one durable and wrote to one table. `email-worker` consumed one subject
-and sent SMTP. `identity-maintenance` ran a nightly sweep. `outbox-worker` was a
+and sent SMTP. `identity-maintenance` ran a nightly sweep — which is a CronJob in
+this design, not a job kind: a schedule in a container is a timer that fires once per
+replica and resets on restart. `outbox-worker` was a
 relay, correctly scoped to one database per instance, but still a separate
 deployable whose only job was to move rows from a table to a broker.
 
