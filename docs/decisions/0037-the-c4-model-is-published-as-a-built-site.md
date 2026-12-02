@@ -81,11 +81,19 @@ model, verifying it in a browser, and pinning the digest.**
 — a few minutes — before the site updates. The alternative is a stale diagram, and the whole point
 of this ADR is that the diagram is the thing people trust.
 
-**Cost, and the defect that proved the point.** The first run published the image and then failed
-to pin it: the checkout had `persist-credentials: false`, so the push had no credential and the
-image existed with nothing pointing at it. That is the failure mode of a publish step that assumes
-its own credentials; the step now documents why this workflow, alone among the read-only ones,
-persists them.
+**Cost, and two defects that proved the point.**
+
+- **The publish step published and could not pin.** The checkout had `persist-credentials:
+  false`, so the push had no credential and the image existed with nothing pointing at it. The
+  workflow now documents why this one, alone among the read-only ones, persists them.
+- **The web server's CSP blocked the export's own inline script.** `script-src 'self'` looked
+  correct — the export loads fourteen scripts from files — but `index.html` also carries one
+  inline block the CLI writes, so the deployed page answered `200` and drew nothing, with the
+  refusal only in the browser console. The policy now allows inline scripts, and
+  `tools/check_structurizr_site.mjs` compares the export against the CSP in the image's
+  `nginx.conf` before the image is built. Both were found by pointing the checker at the
+  **deployed host**, which is why it takes a URL as well as a directory: it is the only mode
+  that exercises the server's real headers.
 
 ## Verification
 
@@ -94,7 +102,12 @@ persists them.
   failed request.
 - `.github/workflows/structurizr-site.yml` run for `52d0261` — export, browser check, build and
   push all succeeded; the pin failed on credentials, which is what the workflow fix addresses.
-- The deployed site: `https://myota-test-struct.ea7klk.es` serving `structurizr@sha256:7f13802e…`,
-  pinned in `deploy/fleet/myota-test/values.yaml` and reconciled by Fleet.
+- The deployed site: `https://myota-test-struct.ea7klk.es` serving
+  `structurizr@sha256:3201b463…`, pinned in `deploy/fleet/myota-test/values.yaml` and reconciled
+  by Fleet — one replica Ready, HTTP/2 `200`, a Let's Encrypt certificate for the host, and the
+  headers above.
+- `node tools/check_structurizr_site.mjs https://myota-test-struct.ea7klk.es` — `132 group(s) ·
+  1841 characters drawn`, no console error, no failed request. The same check against a local
+  export proves the *model*, and against the host proves the *policy*.
 - `helm template … --show-only templates/deployment-structurizr.yaml` renders one Service, one
   Deployment and one IngressRoute with `Host(\`myota-test-struct.ea7klk.es\`)`.
