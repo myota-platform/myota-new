@@ -21,6 +21,9 @@ rather than remembered:
                     GitRepo's, and two identical targets produce no BundleDeployment and no error.
   no client secret  the repository is public, so a clone needs no credential and the workspace
                     holds no secret.
+  watchdog on       the values the bundle reads set `watchdog.enabled: true` and pin an image.
+                    The chart cannot default it on — its own values carry no `images:` block — so
+                    "off in the chart" would otherwise become "off in the environment", silently.
   atomic            the bundle sets `helm.atomic: true`. Without it a failed upgrade leaves the
                     Helm release `pending-upgrade`, and every later sync fails with "another
                     operation (install/upgrade/rollback) is in progress" while the corrected
@@ -124,8 +127,36 @@ def check_bundle(fleet_file: Path, chart_name: str, chart_version: str) -> None:
     if not document.get("defaultNamespace"):
         fail(f"{label}: defaultNamespace is not set")
     for values_file in helm.get("valuesFiles") or []:
-        if not (bundle / values_file).is_file():
+        path = bundle / values_file
+        if not path.is_file():
             fail(f"{label}: valuesFiles names {values_file!r}, which is not in the bundle")
+            continue
+        check_watchdog_enabled(label, path)
+
+
+def check_watchdog_enabled(label: str, values_file: Path) -> None:
+    """The watchdog is off in the chart's defaults; a deployed environment must turn it on.
+
+    The chart cannot default it on — its own defaults carry no `images:` block, so the
+    template would render a CronJob with no image — which means the enabled switch lives in
+    each environment's values. That is exactly the kind of switch that gets dropped in a
+    rewrite and is then invisible: the release wedges and nothing reports it. Checked here,
+    against the values Fleet will actually read, rather than trusted.
+    """
+    values = yaml.safe_load(values_file.read_text(encoding="utf-8")) or {}
+    watchdog = values.get("watchdog") or {}
+    if watchdog.get("enabled") is not True:
+        fail(
+            f"{label}: {values_file.name} does not set watchdog.enabled: true. The chart "
+            f"defaults it off (there is no image in the base values), so a bundle that does "
+            f"not turn it on deploys no watchdog and a stuck release waits for a person (X30, "
+            f"ADR-0029)"
+        )
+    if not (values.get("images") or {}).get("watchdog"):
+        fail(
+            f"{label}: {values_file.name} sets no images.watchdog; the CronJob would render "
+            f"with no image. CI pins it on the first merge that touches apps/watchdog"
+        )
 
 
 def main() -> int:

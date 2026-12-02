@@ -123,3 +123,17 @@ images:
   geodata: ghcr.io/myota-platform/myota-new-geodata@sha256:c037baf948d5cac20a72f0253eee98a5cf28cc4dae4a2096bc27e8f99b778f49
   participant-web: ghcr.io/myota-platform/myota-new-participant-web@sha256:85065219503e160066681664f47c9e5c486901352113eab8b62eb98a86b950f1
   watchdog: ghcr.io/myota-platform/myota-new-watchdog@sha256:342a3e153e8f99a7c9484381e006aba81717e2fe755fb6b1601555e5eb242460
+
+# The Fleet watchdog (X30, ADR-0029). On here, off in the chart's own defaults: the base
+# values carry no `images:` block, so the chart's default is off and every environment turns
+# it on with the digest above. `tools/check_fleet_bundles.py` fails the build when a bundle
+# exists and its values leave this off, so "off in the chart" cannot become "off here".
+watchdog:
+  enabled: true
+  # **Dry run first.** The first deploys of this CronJob log what it would delete and touch
+  # nothing; it is flipped to false only after the acceptance run in X30 has shown it clearing
+  # a planted record and leaving a young one alone.
+  dryRun: true
+  # Every ten minutes; twenty minutes of age before acting (twice `timeoutSeconds: 900`).
+  schedule: "*/10 * * * *"
+  minAgeSeconds: 1200
