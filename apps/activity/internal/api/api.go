@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/myota-platform/myota-new/apps/activity/internal/activations"
 	"github.com/myota-platform/myota-new/apps/activity/internal/awards"
@@ -59,6 +60,14 @@ type API struct {
 	// Events is the outbox read side, for `/internal/events`. Nil in a test that does not
 	// exercise the feed; a nil store answers 500 rather than panicking.
 	Events EventLog
+	// Pool is the database, for the correction handlers (A20).
+	//
+	// Those six routes read and write `qso`, `qso_correction` and `ops.job` inside
+	// transactions whose *shape* is the rule — the decision and the change commit together, and
+	// the activation's status is part of the UPDATE's WHERE rather than a check before it. A
+	// domain service over the same tables would move the transactions away from the handlers
+	// that have to prove them, which is why they live here.
+	Pool *pgxpool.Pool
 }
 
 // Router builds the mux.
@@ -91,6 +100,18 @@ func (a *API) Router() http.Handler {
 	mux.Handle("GET /v1/admin/awards", a.admin(a.listDefinitions))
 	mux.Handle("POST /v1/admin/awards", a.admin(a.createDefinition))
 	mux.Handle("PATCH /v1/admin/awards/{id}", a.admin(a.updateDefinition))
+
+	// QSO corrections (A20). The participant's two direct acts, while the activation is open;
+	// the correction request for a closed one; and the reviewer's queue, which asks
+	// `activity.review` rather than `awards.manage`.
+	mux.Handle("PATCH /v1/qsos/{qsoId}", a.participant(a.correctQSO))
+	mux.Handle("DELETE /v1/qsos/{qsoId}", a.participant(a.deleteQSO))
+	mux.Handle("POST /v1/qsos/{qsoId}/corrections", a.participant(a.requestCorrection))
+	mux.Handle("GET /v1/admin/qso-corrections", a.adminFor(ScopeCorrectionReview, a.listCorrections))
+	mux.Handle("POST /v1/admin/qso-corrections/{correctionId}/approve",
+		a.adminFor(ScopeCorrectionReview, a.approveCorrection))
+	mux.Handle("POST /v1/admin/qso-corrections/{correctionId}/reject",
+		a.adminFor(ScopeCorrectionReview, a.rejectCorrection))
 	return mux
 }
 
@@ -151,6 +172,13 @@ func (a *API) participant(next http.HandlerFunc) http.Handler {
 // body or the query; a route with neither asks the question without a programme, which the
 // decision endpoint answers against unscoped grants only.
 func (a *API) admin(next http.HandlerFunc) http.Handler {
+	return a.adminFor(scopeAwardsManage, next)
+}
+
+// adminFor is `admin` for one scope. The award routes ask `awards.manage`; the correction
+// queue asks `activity.review`, because deciding what a participant's log says and defining
+// the award are different acts (ADR-0035).
+func (a *API) adminFor(scope string, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		value := r.Header.Get("authorization")
 		token, ok := strings.CutPrefix(value, "Bearer ")
@@ -176,9 +204,9 @@ func (a *API) admin(next http.HandlerFunc) http.Handler {
 		sessionID, _ := uuid.Parse(verified.SessionID)
 
 		programmeID := programmeFromRequest(r)
-		if err := a.Core.Allows(r.Context(), accountID, sessionID, scopeAwardsManage, programmeID); err != nil {
+		if err := a.Core.Allows(r.Context(), accountID, sessionID, scope, programmeID); err != nil {
 			if errors.Is(err, upstream.ErrNotAuthorized) {
-				problem(w, http.StatusForbidden, "This route requires the awards.manage scope.")
+				problem(w, http.StatusForbidden, "This route requires the "+scope+" scope.")
 				return
 			}
 			a.fail(w, "asking core about an administrator scope", err)

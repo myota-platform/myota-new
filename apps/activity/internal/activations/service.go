@@ -448,6 +448,17 @@ func scanActivation(row scanner, activation *Activation) error {
 }
 
 func scanQSO(row scanner, qso *QSO) error {
-	return row.Scan(&qso.ID, &qso.ClientQsoID, &qso.WorkedCallsign, &qso.Band, &qso.Mode,
-		&qso.RSTSent, &qso.RSTReceived, &qso.WorkedAt, &qso.Points, &qso.CreatedAt)
+	// `client_qso_id` is nullable — a contact logged without a client-generated id is a
+	// normal contact — so it cannot scan into a `string`. It did, until a test logged one
+	// without an id and the endpoint answered 500: every contact the console sent with a
+	// client id worked, and every contact from anything else did not.
+	var clientQsoID *string
+	if err := row.Scan(&qso.ID, &clientQsoID, &qso.WorkedCallsign, &qso.Band, &qso.Mode,
+		&qso.RSTSent, &qso.RSTReceived, &qso.WorkedAt, &qso.Points, &qso.CreatedAt); err != nil {
+		return err
+	}
+	if clientQsoID != nil {
+		qso.ClientQsoID = *clientQsoID
+	}
+	return nil
 }

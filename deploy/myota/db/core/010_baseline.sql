@@ -309,13 +309,19 @@ INSERT INTO role_definition (role_code, display_name, scopes, is_system) VALUES
         'geodata.import',
         'programmes.manage',
         'awards.manage',
+        -- A20: the correction queue's scope. Named by the activity contract, and it has to
+        -- exist somewhere: a scope a contract asks for and no role carries is a route nobody
+        -- can call. Held by the roles that already hold `awards.manage`, because a corrected
+        -- contact changes who earned what.
+        'activity.review',
         'audit.read'
     ], true),
     ('programme_admin', 'Programme administrator', ARRAY[
         'programmes.manage',
         'geodata.review',
         'geodata.import',
-        'awards.manage'
+        'awards.manage',
+        'activity.review'
     ], true),
     ('programme_reviewer', 'Programme reviewer', ARRAY[
         'geodata.review'

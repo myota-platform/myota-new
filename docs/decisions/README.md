@@ -92,6 +92,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0032](0032-a-participant-proposes-and-the-place-arrives-in-draft.md) | A participant proposes; approving is the transaction that applies it; and a place accepted from a proposal arrives `draft` | accepted |
 | [0033](0033-a-place-can-be-written-corrected-and-published-by-hand.md) | A place can be written, corrected and published by hand; the write needs `geodata.import`, publication needs `geodata.review`, and an attachment lives in the content bucket | accepted |
 | [0034](0034-a-schedule-is-a-row-and-a-tick.md) | A schedule is a row and a tick in the worker, claiming a slot through `ops.job`; only a remote source can be scheduled | accepted |
+| [0035](0035-a-contact-is-corrected-directly-while-open.md) | A contact is corrected directly while its activation is open, by a recorded decision once closed; an approval re-evaluates and never revokes | accepted |
 
 ## Open items
 
@@ -138,6 +139,7 @@ the rule should link back. The mapping:
 | 0032 | §19 An import is staged · a participant proposes and the place arrives in draft |
 | 0033 | §19 An import is staged · a place can be written and published by hand |
 | 0034 | §19 An import is staged · a schedule is a row and a tick |
+| 0035 | §21 The log is evidence · a contact is corrected directly while open |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

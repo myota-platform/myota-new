@@ -238,7 +238,7 @@ reads the denormalised name/elevation captured at activation start.
 | --- | --- | --- |
 | `activation` | `id`, `account_id → ext:core`, `callsign`, `entity_id → ext:geodata`, `entity_name`, `entity_elevation_m`, `programme_id → ext:core`, `started_at`, `ended_at`, `status`, `qso_count`, `points` | `status ∈ (active, closed, cancelled)`. `entity_name` and `entity_elevation_m` are captured at start so a later rename in `geodata` does not rewrite history. |
 | `qso` | `id`, `activation_id`, `worked_callsign`, `band`, `mode`, `rst_sent`, `rst_received`, `worked_at`, `points`, `source` | `source ∈ (live, adif, csv)`. |
-| `qso_correction` | `id`, `qso_id`, `requested_by → ext:core`, `changes jsonb`, `status`, `reviewed_by` | |
+| `qso_correction` | `id`, `qso_id` (nullable), `requested_by → ext:core`, `changes jsonb`, `reason`, `status`, `reviewed_by`, `decided_at`, `decision_note` | `status ∈ (requested, approved, rejected)`. The record for **both** correction paths (ADR-0035): a request awaiting a decision, a direct edit while the activation was open (written `approved`, `changes` = `{before, after}`), or a deletion (`qso_id` `NULL` — the foreign key sets it — with the deleted contact in `changes`). A record that dies with the row it records is not a record, which is why the key is `ON DELETE SET NULL` and not `CASCADE`. |
 | `log_import` | `id`, `activation_id`, `format`, `object_key`, `accepted`, `rejected`, `status` | ADIF/CSV file import. |
 | `log_import_row` | `id`, `import_id`, `line_number`, `outcome`, `message` | |
 

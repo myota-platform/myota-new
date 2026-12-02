@@ -161,6 +161,7 @@ func runWith(args []string) error {
 		// The outbox read side, for `/internal/events`. The same store the worker claims
 		// jobs from; the feed only reads.
 		Events: ops.New(pool),
+		Pool:   pool,
 	}
 
 	if mode == "relay" {

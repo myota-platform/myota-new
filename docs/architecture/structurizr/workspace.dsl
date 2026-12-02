@@ -53,7 +53,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
             core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger with its operator surfaces (ledger, suppressions, redrive). Also the audit trail and administrator sessions. Two Deployments from one image: core serves HTTP, core-worker claims notification.send jobs and delivers. A relay mode is planned and not built." "Rust 2024, Axum, SQLx"
             geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_ASMVT, source adapters and imports, conflation, review, and provenance. Also proposals: the one write path a participant has, a request for review that an administrator decides. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
-            activity = container "activity" "Activations, live QSO logging, award definitions, evaluation and issuance, statistics. Verifies participant tokens itself, from core's published keys; writes award certificates to the records bucket." "Go 1.24, net/http, pgx"
+            activity = container "activity" "Activations, live QSO logging, award definitions, evaluation and issuance, statistics, and the two ways a wrong contact stops being wrong: a direct edit while the activation is open, and a recorded correction decision after it closes. Verifies participant tokens itself, from core's published keys; writes award certificates to the records bucket." "Go 1.24, net/http, pgx"
 
             adminWeb = container "Admin Console" "Operator interface: sign-in with a second factor, imports and review, programmes and awards, identity administration. Holds no token in storage: the refresh credential is an HttpOnly cookie and the access token lives in memory." "Vue 3, Vite" "Static"
             participantWeb = container "Participant App" "Participant interface: discover, map, live activation, awards." "Svelte 5, Vite" "Static"
@@ -359,6 +359,22 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             adminWeb -> gateway "POST /v1/admin/proposals/{id}/approve"
             gateway -> geodata "Checks geodata.review for that programme"
             geodata -> geoDb "One transaction: the entity in draft, its provenance, and the decision"
+        }
+
+        // A wrong contact after the activation closed: a request, a decision, and an evaluation.
+        dynamic myota "QsoCorrection" "A participant requests a correction to a closed contact; a reviewer decides it." {
+            participant -> participantWeb "Notices the logged band is wrong"
+            participantWeb -> gateway "POST /v1/qsos/{id}/corrections"
+            gateway -> activity "Refuses it while the activation is open, naming the direct edit"
+            activity -> activityDb "Writes qso_correction in requested, with the changes and the reason"
+            administrator -> adminWeb "Opens the correction queue"
+            adminWeb -> gateway "GET /v1/admin/qso-corrections"
+            gateway -> activity "Checks activity.review with core, then serves the queue oldest first"
+            administrator -> adminWeb "Approves it, with a note"
+            adminWeb -> gateway "POST /v1/admin/qso-corrections/{id}/approve"
+            gateway -> activity "Checks activity.review"
+            activity -> activityDb "One transaction: the contact, the decision, and the evaluation job"
+            activity -> activityDb "The worker evaluates and sets award_progress.satisfied"
         }
 
         // A role change and what it invalidates.

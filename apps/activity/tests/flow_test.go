@@ -228,8 +228,8 @@ func newHarness(t *testing.T) *Harness {
 
 	// One test at a time: they share a database and the tables are truncated between them.
 	if _, err := pool.Exec(ctx, `
-		TRUNCATE activation, qso, award_definition, award_progress, award_request, award_issuance,
-		         ops.outbox_event, ops.job CASCADE`); err != nil {
+		TRUNCATE activation, qso, qso_correction, award_definition, award_progress,
+		         award_request, award_issuance, ops.outbox_event, ops.job CASCADE`); err != nil {
 		t.Fatalf("truncating: %v", err)
 	}
 
@@ -251,6 +251,7 @@ func newHarness(t *testing.T) *Harness {
 		Awards:      awards.New(pool, store),
 		Verifier:    verifier,
 		Log:         slogDiscard(),
+		Pool:        pool,
 	}
 	return &Harness{
 		app: handler.Router(), pool: pool, core: core, places: places, store: store,
@@ -312,6 +313,39 @@ func (h *Harness) do(t *testing.T, method, path, token string, body any) (int, m
 }
 
 // ── the criteria ────────────────────────────────────────────────────────────
+
+func TestAContactWithoutAClientIdIsAccepted(t *testing.T) {
+	// `clientQsoId` is optional in the contract — a client that generates one gets a
+	// replay-safe log, and one that does not still gets a contact. The column is nullable and
+	// the scan was not, so this returned 500 for every caller that omitted it.
+	h := newHarness(t)
+	account := uuid.New()
+	h.core.verify(account, "EA7KLK")
+	place := h.newPlace(t)
+	token := h.token(t, account, session.AudienceParticipant)
+
+	status, activation := h.do(t, "POST", "/v1/activations", token, map[string]any{
+		"callsign":    "EA7KLK",
+		"entityId":    place.ID,
+		"programmeId": place.ProgrammeID,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("starting: %d %v", status, activation)
+	}
+
+	status, contact := h.do(t, "POST", "/v1/activations/"+activation["id"].(string)+"/qsos", token,
+		map[string]any{
+			"workedCallsign": "DL1ABC",
+			"band":           "20M",
+			"mode":           "CW",
+		})
+	if status != http.StatusCreated {
+		t.Fatalf("a contact with no clientQsoId must be accepted: %d %v", status, contact)
+	}
+	if contact["id"] == nil {
+		t.Fatalf("the contact was not returned: %v", contact)
+	}
+}
 
 func TestReplayingTheSameContactCreatesOneRow(t *testing.T) {
 	h := newHarness(t)

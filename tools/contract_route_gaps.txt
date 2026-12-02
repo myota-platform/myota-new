@@ -32,6 +32,10 @@ core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what th
 
 ## activity
 
+activity GET /v1/admin/award-requests # A20 · decision pending: ADR-0018 issues on satisfaction, so approve/reject are states nothing writes
+activity POST /v1/admin/award-requests/{}/approve # A20 · decision pending — remove the operation or make `requested` reachable
+activity POST /v1/admin/award-requests/{}/issue # A20 · same
+activity POST /v1/admin/award-requests/{}/reject # A20 · same
 activity POST /v1/activations/{}/log-imports # X17 · the ADIF upload that issue already owns
 activity GET /v1/activations/{}/log-imports # X17 · and its listing
 activity GET /v1/log-imports/{} # X17 · and the import's state
@@ -41,13 +45,3 @@ activity GET /v1/activations/{}/qsos # P9 · the log is readable only through th
 activity GET /v1/statistics/me # P9 · the participant's own totals
 activity GET /v1/statistics/{}/{} # P9 · programme and entity statistics
 activity GET /v1/statistics/{}/{}/leaderboard # P9 · and the leaderboard the statistics tables were built to answer
-activity PATCH /v1/qsos/{} # A20 · a logged QSO cannot be corrected
-activity DELETE /v1/qsos/{} # A20 · nor withdrawn
-activity POST /v1/qsos/{}/corrections # A20 · the correction table exists; nothing writes it
-activity GET /v1/admin/qso-corrections # A20 · and nothing reviews it
-activity POST /v1/admin/qso-corrections/{}/approve # A20 · approve
-activity POST /v1/admin/qso-corrections/{}/reject # A20 · reject
-activity GET /v1/admin/award-requests # A20 · ADR-0018 says approve and reject are unused because a satisfied request issues immediately; the states still exist
-activity POST /v1/admin/award-requests/{}/approve # A20 · or the administration surface should be removed — that is A20's decision
-activity POST /v1/admin/award-requests/{}/issue # A20 · same
-activity POST /v1/admin/award-requests/{}/reject # A20 · same

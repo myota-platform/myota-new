@@ -1523,6 +1523,37 @@ parameters, chosen in the console from `GET /v1/admin/programme-rules`.
 
 Decision record: [ADR-0014](docs/decisions/0014-programme-rules-are-a-catalogue.md).
 
+## 21. The log is evidence, so a change to it is a decision
+
+A logged contact is what an award is computed from (ADR-0018), so editing one changes who earned
+what — the one place where changing a row changes a public result.
+
+- **The activation's state decides the path** ([ADR-0035](docs/decisions/0035-a-contact-is-corrected-directly-while-open.md)).
+  **Open**: the participant `PATCH`es or `DELETE`s the contact directly, because no award has been
+  computed yet. **Closed**: `POST /v1/qsos/{id}/corrections` records what should change and why,
+  and an administrator decides it. A direct act on a closed activation is a **`409` naming the
+  correction route** — the caller is not forbidden, they are at the wrong door. Do not turn that
+  into a `403`, and do not let an administrator edit a closed contact directly: a change to a
+  public result without a request, a reason and a second pair of eyes is the thing this split
+  exists to prevent.
+- **The status is part of the `UPDATE`'s `WHERE`, never a check before it.** A check followed by a
+  write is a race with the close happening in another request.
+- **`qso_correction` is the record for both paths.** A direct edit writes a row already `approved`
+  with `changes` = `{before, after}`; a deletion writes one whose `qso_id` is `NULL` (the foreign
+  key sets it) and whose `changes` keeps the row as it was. A record that dies with the thing it
+  records is not a record — do not restore `ON DELETE CASCADE`.
+- **The decision and the change are one transaction**, the correction read `FOR UPDATE`, with the
+  `award.evaluate` job queued in the same transaction. Approving without an evaluation is a
+  correction that did not take effect.
+- **An approval re-evaluates and never revokes.** A certificate already issued stands even when the
+  corrected log no longer satisfies the award; withdrawing one is a separate decision with its own
+  notification. If revocation is ever added, it is a new ADR, not a line in a handler.
+- **`activity.review` is the queue's scope**, held by `platform_admin` and `programme_admin` in
+  `core`'s seed — deliberately not `awards.manage`: defining an award and deciding what a log says
+  are different acts. The seed is `ON CONFLICT DO UPDATE`, so re-applying the baseline is what
+  keeps role scopes current; a scope a contract names and no role carries is a route nobody can
+  call.
+
 ## Findings from rebuilding this design
 
 These are the concrete problems found in the previous implementation and the
