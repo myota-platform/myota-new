@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.dockerignore'
       - 'apps/geodata/**'
       - 'contracts/**'
       - 'libs/ops/rust/**'
@@ -15,6 +16,7 @@ on:
       - '.github/workflows/_service-rust.yml'
   pull_request:
     paths:
+      - '.dockerignore'
       - 'apps/geodata/**'
       - 'contracts/**'
       - 'libs/ops/rust/**'

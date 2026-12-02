@@ -5,12 +5,14 @@ on:
   push:
     branches: [main]
     paths:
+      - '.dockerignore'
       - 'web/admin/**'
       - 'libs/ui-tokens/**'
       - '.github/workflows/admin-web.yml'
       - '.github/workflows/_web.yml'
   pull_request:
     paths:
+      - '.dockerignore'
       - 'web/admin/**'
       - 'libs/ui-tokens/**'
       - '.github/workflows/admin-web.yml'

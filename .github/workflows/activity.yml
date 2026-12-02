@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.dockerignore'
       - 'apps/activity/**'
       - 'contracts/**'
       - 'libs/ops/go/**'
@@ -15,6 +16,7 @@ on:
       - '.github/workflows/_service-go.yml'
   pull_request:
     paths:
+      - '.dockerignore'
       - 'apps/activity/**'
       - 'contracts/**'
       - 'libs/ops/go/**'

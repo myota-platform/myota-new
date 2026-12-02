@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.dockerignore'
       - 'apps/gateway/**'
       - 'contracts/**'
       - 'tools/gen_gateway_*.py'
@@ -16,6 +17,7 @@ on:
       - '.github/workflows/_service-go.yml'
   pull_request:
     paths:
+      - '.dockerignore'
       - 'apps/gateway/**'
       - 'contracts/**'
       - 'tools/gen_gateway_*.py'
