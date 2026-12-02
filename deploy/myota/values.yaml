@@ -282,6 +282,9 @@ services:
       signingEndpoint: ""
       region: us-east-1
       bucketImports: ""
+      # Entity attachments (A18). Optional: absent, geodata refuses an attachment upload with
+      # a sentence naming the variable, rather than failing to start.
+      bucketContent: ""
       secretName: s3-credentials
     # Remote sources (`wfs_geojson`, `arcgis`): the worker fetches the source's URL itself
     # (ADR-0027). Off by default — a deployment that has not decided which services it trusts

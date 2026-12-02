@@ -708,7 +708,7 @@ async fn create_entity_from_proposal(
     // "Pico Naranco" are two places.
     let slug = format!(
         "{}-{}",
-        slugify(name),
+        slug_of(name),
         &proposal_id.simple().to_string()[..6]
     );
 
@@ -760,7 +760,11 @@ async fn create_entity_from_proposal(
 }
 
 /// A name to a slug: lowercase, accents folded, runs of non-alphanumerics to one hyphen.
-fn slugify(name: &str) -> String {
+///
+/// Shared with the authoring path: two rules for one thing would eventually produce two
+/// spellings of one place.
+#[must_use]
+pub fn slug_of(name: &str) -> String {
     let folded: String = name
         .chars()
         .map(|character| match character {

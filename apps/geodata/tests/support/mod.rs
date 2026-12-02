@@ -120,6 +120,8 @@ impl Harness {
                 "GEODATA_S3_ENDPOINT" => Some(s3.url.clone()),
                 "GEODATA_S3_SIGNING_ENDPOINT" => Some(s3.url.clone()),
                 "GEODATA_S3_BUCKET_IMPORTS" => Some("myota-test-imports".to_string()),
+                // Attachments (A18) go to their own bucket, as in the deployment.
+                "GEODATA_S3_BUCKET_CONTENT" => Some("myota-test-content".to_string()),
                 "GEODATA_S3_ACCESS_KEY" => Some("test-access-key".to_string()),
                 "GEODATA_S3_SECRET_KEY" => Some("test-secret-key".to_string()),
                 "GEODATA_S3_PRESIGN_TTL_SECONDS" => Some("900".to_string()),
@@ -358,6 +360,10 @@ pub struct FakeCore {
     signing: SigningKey,
     /// Whether `/internal/authorize` says yes. A test flips it to check a refusal.
     pub allow: Arc<AtomicBool>,
+    /// Scopes per account, for the tests that need a *narrowed* administrator. An account with
+    /// no entry is allowed everything the global switch allows, which is what every test that
+    /// mints a token with a random account id relies on.
+    grants: Arc<Mutex<HashMap<Uuid, Vec<String>>>>,
     /// The programmes this stand-in knows, so `?programme=<slug>` resolves.
     programmes: Arc<Mutex<Vec<ProgrammeFixture>>>,
 }
@@ -382,9 +388,11 @@ impl FakeCore {
         let allow = Arc::new(AtomicBool::new(true));
 
         let programmes = Arc::new(Mutex::new(Vec::new()));
+        let grants = Arc::new(Mutex::new(HashMap::new()));
         let state = CoreState {
             signing: signing.clone(),
             allow: Arc::clone(&allow),
+            grants: Arc::clone(&grants),
             programmes: Arc::clone(&programmes),
         };
         let app = Router::new()
@@ -408,8 +416,17 @@ impl FakeCore {
             url: format!("http://{address}"),
             signing,
             allow,
+            grants,
             programmes,
         }
+    }
+
+    /// Records the scopes one account holds, so `/internal/authorize` can answer per scope.
+    pub fn grant(&self, account_id: Uuid, scopes: &[&str]) {
+        self.grants.lock().expect("the grant map").insert(
+            account_id,
+            scopes.iter().map(|scope| (*scope).to_string()).collect(),
+        );
     }
 
     /// Makes `slug` resolve to `id`, as `core` would.
@@ -481,6 +498,8 @@ struct CoreState {
     allow: Arc<AtomicBool>,
     /// The programmes this stand-in says exist.
     programmes: Arc<Mutex<Vec<ProgrammeFixture>>>,
+    /// Scopes per account, as `core` would have computed them.
+    grants: Arc<Mutex<HashMap<Uuid, Vec<String>>>>,
 }
 
 async fn programme_list(State(state): State<CoreState>) -> Json<Value> {
@@ -564,11 +583,42 @@ async fn token_exchange() -> Json<Value> {
     }))
 }
 
-async fn authorize(State(state): State<CoreState>) -> Json<Value> {
-    let allowed = state.allow.load(Ordering::SeqCst);
+async fn authorize(State(state): State<CoreState>, body: axum::body::Bytes) -> Json<Value> {
+    let global = state.allow.load(Ordering::SeqCst);
+    let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let account: Option<Uuid> = request["accountId"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let scope = request["scope"].as_str().unwrap_or_default();
+
+    // Three answers, and the middle one is what makes a scope test possible: a registered
+    // account is held to its own scopes, an unregistered one to the global switch alone.
+    let held: Option<Vec<String>> = account.and_then(|account| {
+        state
+            .grants
+            .lock()
+            .expect("the grant map")
+            .get(&account)
+            .cloned()
+    });
+    let (allowed, effective) = match held {
+        Some(scopes) => (
+            global && scopes.iter().any(|held| held == scope),
+            scopes.clone(),
+        ),
+        None => (
+            global,
+            if global {
+                vec!["geodata.import".to_string(), "geodata.review".to_string()]
+            } else {
+                Vec::new()
+            },
+        ),
+    };
+
     Json(json!({
         "allowed": allowed,
-        "effectiveScopes": if allowed { json!(["geodata.import", "geodata.review"]) } else { json!([]) },
+        "effectiveScopes": effective,
         "reason": if allowed { Value::Null } else { json!("scope_not_held") },
     }))
 }

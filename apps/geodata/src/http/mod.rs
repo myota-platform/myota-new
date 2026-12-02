@@ -38,8 +38,12 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Token verification and the authority client.
     pub guard: Arc<Guard>,
-    /// Object storage, when it is configured.
+    /// Object storage for the imports bucket, when it is configured.
     pub storage: Option<Arc<s3::Client>>,
+    /// Object storage for the content bucket — entity attachments (A18). Built from the same
+    /// credential and endpoint, with a different bucket, so a bucket name still cannot arrive
+    /// with a request.
+    pub content_storage: Option<Arc<s3::Client>>,
     /// The category vocabulary, cached.
     pub catalogue: Arc<Catalogue>,
     /// Programme slugs, resolved to the ids `entity.programme_id` holds.
@@ -56,6 +60,12 @@ impl AppState {
                 storage.imports_bucket.clone(),
             ))
         });
+        let content_storage = config.storage.as_ref().and_then(|storage| {
+            storage
+                .content_bucket
+                .as_ref()
+                .map(|bucket| Arc::new(s3::Client::new(storage.settings(), bucket.clone())))
+        });
         let guard = Arc::new(Guard::new(&config));
         let catalogue = Arc::new(Catalogue::new(&config));
         let programmes = Arc::new(crate::programmes::Programmes::new(&config));
@@ -64,6 +74,7 @@ impl AppState {
             config,
             guard,
             storage,
+            content_storage,
             catalogue,
             programmes,
         }
@@ -101,6 +112,7 @@ async fn attach_peer(mut request: Request, next: axum::middleware::Next) -> Resp
 }
 
 mod api;
+mod authoring;
 mod entities;
 mod events;
 mod operations;
@@ -121,6 +133,7 @@ pub fn router(state: AppState) -> Router {
         .merge(operations::routes())
         .merge(weights::routes())
         .merge(proposals::routes())
+        .merge(authoring::routes())
         .merge(events::routes())
         // Bodies here are a few hundred bytes of JSON: an upload is a URL, not a file.
         // The limit is the service's own, because a service must not depend on a proxy for

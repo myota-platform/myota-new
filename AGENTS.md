@@ -1454,6 +1454,17 @@ mechanisms rather than intentions.
   Publishing it is its own operation (A18). Do not "helpfully" publish on approval: the policy
   vocabulary has no publish-on-acceptance rule, and adding one here would be a second source of
   truth for when a place becomes visible.
+- **A place can be written by hand, and the acts are split by risk** ([ADR-0033](docs/decisions/0033-a-place-can-be-written-corrected-and-published-by-hand.md)).
+  `POST /v1/entities`, `PATCH`, and the two attachment routes need `geodata.import`; `POST
+  …/publish` needs `geodata.review`, so "may prepare a place" and "may put it live" are different
+  permissions. Every accepted act writes `geodata_audit_event`, an edit also writes
+  `entity_review`, and a `PATCH` without a matching `revision` is a `409` — never a silent
+  overwrite. Publication re-checks the geometry policy and refuses naming
+  `geometry.type_not_allowed`; republishing a published entity emits **no** second event.
+- **An attachment's bytes never traverse an API replica.** `POST …/attachments` reserves the row
+  and minted a presigned `PUT` for the **content** bucket (not `imports`: an attachment lives as
+  long as its entity), with the key `entities/<entityId>/<attachmentId>` — derived from ids, never
+  from a client's filename. Deleting removes the row first and the object best-effort.
 - **`entity_provenance.kind` is the first thing the row says.** `import` names the snapshot and
   the feature, `proposal` names the proposal, `manual` names neither, and a `CHECK` ties each
   kind to the columns it must carry. A provenance row that names a snapshot for a place nobody

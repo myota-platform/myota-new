@@ -78,6 +78,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ $storage.region | default "us-east-1" | quote }}
 - name: GEODATA_S3_BUCKET_IMPORTS
   value: {{ $storage.bucketImports | quote }}
+{{- /* Attachments (A18) live in the `content` bucket: they outlive the thirty-day imports. */}}
+{{- if $storage.bucketContent }}
+- name: GEODATA_S3_BUCKET_CONTENT
+  value: {{ $storage.bucketContent | quote }}
+{{- end }}
 # A credential, so from the Secret — and optional, so an environment that has not
 # provisioned Silo yet still starts and says what is missing.
 - name: GEODATA_S3_ACCESS_KEY

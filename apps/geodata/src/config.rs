@@ -81,8 +81,14 @@ pub struct StorageConfig {
     /// `us-east-1`. Silo ignores it; SigV4 requires one, and a mismatch is a
     /// `SignatureDoesNotMatch`.
     pub region: String,
-    /// The import bucket. The only bucket this service writes.
+    /// The import bucket: where a source's bytes are streamed from.
     pub imports_bucket: String,
+    /// The content bucket, where an entity's attachment bytes go (A18).
+    ///
+    /// A second bucket, not the imports one: imports expire after thirty days and an
+    /// attachment lives as long as its entity. The service writes two buckets now — the
+    /// sentence here used to say one, and the change is worth knowing about.
+    pub content_bucket: Option<String>,
     /// Access key id. A credential, so it arrives from the Secret.
     pub access_key: String,
     /// Secret access key. A credential.
@@ -102,6 +108,7 @@ impl fmt::Debug for StorageConfig {
             .field("signing_endpoint", &self.signing_endpoint)
             .field("region", &self.region)
             .field("imports_bucket", &self.imports_bucket)
+            .field("content_bucket", &self.content_bucket)
             .field("access_key", &"<redacted>")
             .field("secret_key", &"<redacted>")
             .finish()
@@ -235,6 +242,10 @@ impl StorageConfig {
                     .to_string(),
                 region: get("GEODATA_S3_REGION").unwrap_or_else(|| "us-east-1".to_string()),
                 imports_bucket: required("GEODATA_S3_BUCKET_IMPORTS")?,
+                // Read through the same lookup as everything else: a `std::env::var` here
+                // would work in the deployment and be silently absent in every test that
+                // builds a config from a map.
+                content_bucket: get("GEODATA_S3_BUCKET_CONTENT"),
                 access_key: required("GEODATA_S3_ACCESS_KEY")?,
                 secret_key: required("GEODATA_S3_SECRET_KEY")?,
                 presign_ttl: Duration::from_secs(parse_u64(

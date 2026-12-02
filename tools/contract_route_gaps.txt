@@ -29,13 +29,6 @@ core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what th
 
 ## geodata
 
-geodata POST /v1/entities # A18 · a place can only arrive through an import today
-geodata PATCH /v1/entities/{} # A18 · no correction path, so a wrong import is edited in SQL
-geodata POST /v1/entities/{}/publish # A18 · publication is a status the importer sets, not an act an operator takes
-geodata POST /v1/entities/{}/attachments # A18 · `entity_attachment` is written by the importer only
-geodata DELETE /v1/entities/{}/attachments/{} # A18 · an attachment cannot be removed
-geodata GET /v1/entities/{}/history # A18 · `entity_review` records who decided what; nothing shows it
-geodata GET /v1/entities/{}/provenance # A18 · `entity_provenance` is written and never read
 geodata GET /v1/admin/sources/{}/schedules # A19 · `import_schedule` has no API
 geodata POST /v1/admin/sources/{}/schedules # A19 · an import cannot be scheduled from the console
 geodata PATCH /v1/admin/sources/{}/schedules/{} # A19 · nor rescheduled

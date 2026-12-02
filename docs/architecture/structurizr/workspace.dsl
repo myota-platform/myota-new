@@ -78,7 +78,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         participant -> participantWeb "Browses places, activates, and tracks awards" "HTTPS"
         participantWeb -> tiles "Draws the basemap under the catalogue" "HTTPS, raster tiles"
         adminWeb -> tiles "Draws the basemap under the review map" "HTTPS, raster tiles"
-        administrator -> adminWeb "Curates the catalogue and administers programmes" "HTTPS"
+        administrator -> adminWeb "Curates the catalogue — by import, by hand, and by deciding proposals — and administers programmes" "HTTPS"
         // A presigned URL is a capability the browser exercises itself: the bytes go from
         // the client to storage, and the API's cost per upload is a few hundred bytes of
         // JSON regardless of file size.
@@ -236,6 +236,23 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             adminWeb -> gateway "POST /v1/imports/{id}/publish"
             gateway -> geodata "Queues promotion of at most 300 candidates"
             geodata -> geoDb "Promotes in one transaction: entities, provenance, outbox"
+        }
+
+        // A place written by hand, corrected, and published.
+        dynamic myota "EntityAuthoring" "An administrator writes a place, corrects it, and publishes it." {
+            administrator -> adminWeb "Writes a place that no source file carries"
+            adminWeb -> gateway "POST /v1/entities"
+            gateway -> geodata "Checks geodata.import and the programme's geometry policy"
+            geodata -> geoDb "Writes the entity in draft with kind=manual provenance and an audit row"
+            administrator -> adminWeb "Corrects a coordinate"
+            adminWeb -> gateway "PATCH /v1/entities/{id} with the revision it read"
+            gateway -> geodata "A stale revision is refused"
+            geodata -> geoDb "revision + 1, entity_review, and an audit row with before and after"
+            administrator -> adminWeb "Publishes it"
+            adminWeb -> gateway "POST /v1/entities/{id}/publish"
+            gateway -> geodata "Checks geodata.review and re-checks the geometry policy"
+            geodata -> geoDb "Sets published_at and enqueues entity.published.v1"
+            activity -> core "Pulls geodata.entity.published.v1 and learns the place is activatable"
         }
 
         // Registration and activation, end to end.

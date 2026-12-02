@@ -280,6 +280,30 @@ catalogue (`GET /v1/categories`): an unknown or retired code marks the candidate
 `category.unknown`, because an entity whose category no programme accepts is an entity
 nobody can classify.
 
+## Authoring: a place written, corrected and published by hand
+
+The importer is a bulk pipeline, not an editor. These seven operations are the editor, and each
+is an audited act rather than a row someone changed in `psql`.
+
+| Act | Route | Scope | Writes |
+| --- | --- | --- | --- |
+| write a place | `POST /v1/entities` | `geodata.import` | the entity (`draft`), its categories, `entity_provenance(kind='manual')`, an audit row |
+| correct it | `PATCH /v1/entities/{id}` | `geodata.import` | `revision + 1`, `entity_review`, an audit row with before and after |
+| publish it | `POST /v1/entities/{id}/publish` | `geodata.review` | `published_at`, an audit row, `geodata.entity.published.v1` |
+| attach | `POST …/attachments` | `geodata.import` | an unconfirmed row and a presigned `PUT` to the `content` bucket |
+| detach | `DELETE …/attachments/{id}` | `geodata.import` | the row, then the object |
+| history | `GET …/history` | `geodata.review` | nothing |
+| provenance | `GET …/provenance` | public for a published place | nothing |
+
+- **Concurrency is `revision`.** A `PATCH` without the revision the client read is a `409`. The
+  same check is repeated in the `WHERE` clause of the update, so a concurrent edit between the
+  read and the write loses instead of overwriting.
+- **Publication is the operation the importer stands in for.** It re-checks the geometry policy —
+  a policy can be narrowed after a place was written — and emits the event that tells `activity`
+  the place can be activated. Republishing emits **no** second event.
+- **An attachment's bytes go from the browser to storage.** The row exists first and is
+  unconfirmed; the key is derived from ids, so no client filename reaches a URL.
+
 ## Proposals: the participant's one write path
 
 A participant cannot write the catalogue. `POST /v1/proposals` creates a **request for
