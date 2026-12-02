@@ -911,7 +911,8 @@ Rules that must not be relaxed:
   The chart's default environment is `production` for this reason. **The test
   environment sends through the relay** (`mail.spainip.es:587`), because a flow whose
   mail is written to a file proves the pipeline and not the delivery.
-- **A relay's settings are a ConfigMap and its password is a Secret.**
+- **A relay's settings are a ConfigMap and its password is a Secret**
+  ([ADR-0038](docs/decisions/0038-the-relays-settings-are-configuration-and-its-password-is-a-secret.md)).
   `myota-core-smtp` is rendered by `deploy/myota/templates/configmap-smtp.yaml` and
   carries the host, port, TLS mode, sender and **username**; the Secret of the same
   name holds one key, `password`, applied by hand. A username is a mailbox, not a
