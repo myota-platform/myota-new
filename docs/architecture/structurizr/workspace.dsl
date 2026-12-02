@@ -216,15 +216,11 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             autolayout lr
         }
 
-        container myota "DataOwnership" "Which container owns which database, and nothing else connects." {
-            include core
-            include geodata
-            include activity
-            include coreDb
-            include geoDb
-            include activityDb
-            autolayout lr
-        }
+        // No separate "data ownership" view. Including the three services and their databases
+        // also includes the relationships between the services, and those edges' labels land on
+        // the boxes in a six-element picture — measured at two layouts, both worse than not
+        // drawing it. The ownership rule is visible in the Containers view, where each database
+        // sits beside the service that owns it, and is stated in `data-model.md`.
 
         // The import pipeline as a numbered flow. Steps run in declaration
         // order and must correspond to relationships declared above.

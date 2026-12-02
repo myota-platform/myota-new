@@ -1034,6 +1034,11 @@ is **incomplete**, regardless of whether the code works.
     derives an edge for every pair whose containers relate, so one service relationship becomes
     twelve lines. Split by concern (the request path; anything else) and keep the edge count
     under what one page can show.
+  - **a view that cannot be laid out legibly is retired, not published.** Two were: a
+    background-work deployment view (eight instances, an edge per instance pair) and a
+    data-ownership view (six elements, a label on a box title at both layouts). The facts they
+    carried are in `scaling.md` and `data-model.md`, and the README says which view was dropped
+    and why — a diagram nobody can read costs more than the paragraph it replaces.
   - Verify the result by **looking at it**: `node tools/check_structurizr_site.mjs` after
     `make structurizr-site`, or the URL form against the deployed host.
 - **A new view is cheap; a redrawn picture is not.** Add a Structurizr view rather

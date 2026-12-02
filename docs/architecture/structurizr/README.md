@@ -38,10 +38,17 @@ fit, and the diagram was a grey web (ADR-0037). Three rules came out of that, an
 | **Element descriptions ≤ 60 characters, relationship labels ≤ 45, steps ≤ 60** | The description is drawn *inside* the box, so its length is the box's size. Detail belongs in `docs/architecture/` and the ADRs. |
 | **A deployment view includes a subset of instances** | `include *` over twelve instances derives an edge per instance pair: one service relationship becomes twelve lines. |
 
-The deployment model therefore has **two** views' worth of information in one — the request
-path — and the background workloads (worker, relay, puller, prune, watchdog) are listed in
-`scaling.md` rather than drawn, because eight background instances of three services produce
-an unreadable web however it is laid out.
+Two views were **retired** rather than drawn badly, and each fact they carried is still
+written down:
+
+| Retired | Why | Where the fact lives |
+| --- | --- | --- |
+| A background-work deployment view | Eight background instances of three services derive an edge per instance pair — an unreadable web at either layout (lr, tb) | `scaling.md` lists the twelve workloads, their modes and replica counts |
+| A data-ownership container view | Six elements, but the services' own relationships put an edge label on top of a box title at both layouts tried | The Containers view puts each database beside its owner, and `data-model.md` states the rule |
+
+So the published model is **three structural views** (context, containers, deployment) and
+**eleven dynamic views**, every one of them checked for the three rules above before the
+image is built.
 
 ## Published: <https://myota-test-struct.ea7klk.es>
 
