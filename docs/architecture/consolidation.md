@@ -134,8 +134,13 @@ mechanism, one retry policy, one dead-letter path, one redrive tool.
 | Machine | Before | After |
 | --- | --- | --- |
 | Import run | 11 states | 5 non-terminal states + `failed` |
-| Award request | draft, submitted, under_review, approved, rejected, issued, expired, cancelled | `requested`, `approved`, `rejected`, `issued` |
+| Award request | draft, submitted, under_review, approved, rejected, issued, expired, cancelled | `issued`, and only `issued` (ADR-0036) |
 | Activation | active, closing, closed, cancelled, reconciled | `active`, `closed`, `cancelled` |
+
+The award-request machine went one step further than the table above: `requested`,
+`approved` and `rejected` survived the schema but no code wrote them, so the four
+administration operations built on them were removed rather than implemented
+(ADR-0036). An award is issued on evidence, and there is no queue.
 
 Two import states — `UPLOAD_PENDING` and `COMPLETED_WITH_ERRORS` — were declared
 in the type and had **no writer in the codebase**. They were reachable only by a
