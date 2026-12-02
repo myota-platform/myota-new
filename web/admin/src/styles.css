@@ -349,3 +349,43 @@ textarea {
 tr.is-focused td {
   background: var(--clay-soft);
 }
+
+/* ---- the scope checklist (A15) ------------------------------------------------ */
+
+/* A grant's narrowing: one checkbox per scope the role carries, all ticked by default.
+   Lives here rather than in a scoped block because the section may be reused; the
+   `<fieldset>`/`<legend>` markup is what makes it a group to a screen reader, and this is
+   only how it looks. */
+.scopes {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--card, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.scopes legend {
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink-2);
+}
+.scopes .scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.scopes .scope input[type="checkbox"] {
+  accent-color: var(--sage);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.scopes .alert {
+  flex-basis: 100%;
+  margin: 6px 0 0;
+}

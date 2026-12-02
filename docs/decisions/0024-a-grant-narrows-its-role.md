@@ -98,11 +98,17 @@ Gains:
 
 **Cost**
 
-- **A narrowing is only settable through the API, not the console.** `RoleGrantRequest.scopes` is
-  the surface; the grant form in `/v1/admin/identity/admins` sends only `roleCode` and
-  `programmeId`. The console does not claim to offer narrowing, so nothing it shows is false — but
-  an administrator who wants a partial grant has to use the API. Filed as A15 (#56) rather than
-  pretending the form covers it.
+- **A narrowing is settable from the console, and the one trap is closed there.** *Superseded
+  within this ADR by A15 (#56):* the grant form used to send only `roleCode` and `programmeId`, so
+  a partial grant needed the API. It now lists the role's scopes as a `<fieldset>` of checkboxes,
+  **all ticked by default** — the default has to be the role in full, because a checklist that
+  started empty would grant nothing and look successful. Two rules keep the form honest:
+  it omits `scopes` entirely when the grant is unnarrowed (so an unnarrowed grant stays unnarrowed
+  rather than carrying a list that happens to be complete today), and it **refuses to submit an
+  all-unticked checklist**, because the API reads `scopes: []` as "the role in full" — an empty
+  list would have granted every scope while looking like none. The grant list shows the narrowing
+  (`programme_admin · only geodata.review`) so an operator can see why an account is refused
+  something its role appears to confer.
 - **A token's `scp` claim is the union across all programmes.** Narrowing is per grant and per
   programme, and a token carries one list, so a grant narrowed for programme A still contributes
   its scopes to a token that is then used against programme B. The decision endpoint narrows by

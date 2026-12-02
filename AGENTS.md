@@ -118,7 +118,11 @@ most important rule in this repository.
   `scp` claim). Add a fourth reader and it must use that predicate too, or a narrowed grant will
   pass one check and fail another. Regional review is **not** implemented — do not reintroduce
   `jurisdiction_code`, `entity_type_code` or an `approver_scope` table as a placeholder; X25 carries
-  the feature with its entry criteria.
+  the feature with its entry criteria. The console's grant form offers the narrowing as a
+  `<fieldset>` of checkboxes **all ticked by default**, omits `scopes` when the grant is the role
+  in full, and **refuses an all-unticked list** — the API reads `scopes: []` as "in full", so an
+  empty checklist would grant everything while looking like it granted nothing. Do not "simplify"
+  either of those two rules away.
 
 - **An award is computed, not approved.** Conditions are a closed vocabulary validated when a
   definition is written; evaluation is a job over the participant's own log; a satisfied request

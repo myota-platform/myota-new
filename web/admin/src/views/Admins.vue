@@ -161,20 +161,67 @@ function onReauthenticated() {
   retry?.()
 }
 
-const grantForm = reactive({ roleCode: '', programmeId: '' })
+// The grant form. `scopes` holds the **ticked** scopes, so it starts as the role in full —
+// a checklist that started empty would silently grant nothing, and "grant nothing" looks
+// exactly like a successful grant until the account is refused something it appears to hold.
+const grantForm = reactive({ roleCode: '', programmeId: '', scopes: [] })
+
+/** The role whose scopes the checklist lists, or `undefined` when none is chosen. */
+const selectedRole = computed(() =>
+  roles.value.find((role) => role.roleCode === grantForm.roleCode),
+)
+
+/** Every scope the chosen role carries. Empty before a role is chosen. */
+const roleScopes = computed(() => selectedRole.value?.scopes ?? [])
+
+/**
+ * Whether this grant confers fewer scopes than its role carries.
+ *
+ * Only a narrowing is sent. A full grant omits `scopes` entirely, and the API reads an
+ * empty list as "in full" — so sending `[]` for an unticked checklist would grant
+ * everything while looking like it granted nothing, which is why unticking the last box
+ * disables the button instead.
+ */
+const narrowed = computed(
+  () => roleScopes.value.length > 0 && grantForm.scopes.length < roleScopes.value.length,
+)
+
+/** Unticking every box is not a grant of nothing; it is a grant of everything, misread. */
+const grantsNothing = computed(() => roleScopes.value.length > 0 && grantForm.scopes.length === 0)
+
+/** Choosing a role ticks all of its scopes: the default is the role in full. */
+function onRoleChange() {
+  grantForm.scopes = [...roleScopes.value]
+}
+
+/** How a grant's narrowing reads in the list: the scopes it confers, or nothing when full. */
+function narrowingLabel(grantItem) {
+  const scopes = grantItem.scopes ?? []
+  if (!scopes.length) return ''
+  if (scopes.length <= 2) return scopes.join(' · ')
+  return `${scopes.slice(0, 2).join(' · ')} +${scopes.length - 2}`
+}
 
 async function grant(account) {
-  await mutate(
+  const granted = await mutate(
     () =>
       api(`/v1/admin/identity/admins/${account.id}/roles`, {
         method: 'POST',
         body: {
           roleCode: grantForm.roleCode,
           ...(grantForm.programmeId.trim() ? { programmeId: grantForm.programmeId.trim() } : {}),
+          // Omitted when the grant is the role in full, so an unnarrowed grant stays
+          // unnarrowed rather than carrying a list that happens to be complete today.
+          ...(narrowed.value ? { scopes: [...grantForm.scopes] } : {}),
         },
       }),
     `Granting ${grantForm.roleCode} to ${account.email}`,
   )
+  if (granted) {
+    grantForm.roleCode = ''
+    grantForm.programmeId = ''
+    grantForm.scopes = []
+  }
 }
 
 async function revoke(account, grantItem) {
@@ -396,6 +443,16 @@ onMounted(async () => {
                           <span v-if="grantItem.programmeId" class="tiny">
                             · {{ programmeName(grantItem.programmeId) }}
                           </span>
+                          <!-- The narrowing, when there is one: `programme_admin ·
+                               geodata.review` rather than a bare role, so an operator can
+                               see why an account is refused something it appears to hold. -->
+                          <span
+                            v-if="narrowingLabel(grantItem)"
+                            class="tiny"
+                            :title="`This grant confers only: ${grantItem.scopes.join(', ')}`"
+                          >
+                            · only {{ narrowingLabel(grantItem) }}
+                          </span>
                           <button
                             class="go go-quiet"
                             type="button"
@@ -420,6 +477,7 @@ onMounted(async () => {
                             class="sel"
                             required
                             style="width: 230px"
+                            @change="onRoleChange"
                           >
                             <option value="" disabled>Choose a role…</option>
                             <option v-for="role in roles" :key="role.roleCode" :value="role.roleCode">
@@ -447,8 +505,50 @@ onMounted(async () => {
                             </option>
                           </select>
                         </div>
-                        <button class="go" type="submit" :disabled="!grantForm.roleCode">Grant</button>
+                        <button
+                          class="go"
+                          type="submit"
+                          :disabled="!grantForm.roleCode || grantsNothing"
+                        >
+                          Grant
+                        </button>
                       </form>
+
+                      <!--
+                        The narrowing control (A15, ADR-0024). A `<fieldset>` with a
+                        `<legend>` so a screen reader announces "Scopes to confer, group"
+                        rather than nine unlabelled checkboxes. Every box starts ticked:
+                        the default is the role in full, which is what almost every grant is.
+                      -->
+                      <fieldset
+                        v-if="roleScopes.length"
+                        class="scopes"
+                        :id="`grant-scopes-${account.id}`"
+                      >
+                        <legend>
+                          Scopes to confer
+                          <span class="tiny">
+                            — untick to narrow; {{ grantForm.scopes.length }} of
+                            {{ roleScopes.length }}
+                          </span>
+                        </legend>
+                        <label v-for="scope in roleScopes" :key="scope" class="scope">
+                          <input type="checkbox" :value="scope" v-model="grantForm.scopes" />
+                          <code>{{ scope }}</code>
+                        </label>
+                        <p v-if="grantsNothing" class="alert" role="alert">
+                          This would grant the role no scopes at all. The API reads an empty
+                          list as "the role in full", so this is refused here rather than
+                          granting everything by accident: tick at least one, or choose a
+                          role with no scopes.
+                        </p>
+                        <p v-else-if="narrowed" class="tiny" style="margin: 6px 0 0">
+                          This grant will confer only the ticked scopes. To widen it later,
+                          revoke it and grant again — a grant is identified by account, role
+                          and programme, so a narrow and a full grant of the same role cannot
+                          both be open.
+                        </p>
+                      </fieldset>
                       <p class="tiny" style="margin: 6px 0 0">
                         A grant is refused unless every scope the role carries is one you hold
                         yourself, for the same programme.

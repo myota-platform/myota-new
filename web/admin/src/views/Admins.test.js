@@ -43,7 +43,16 @@ beforeEach(() => {
   api.mockImplementation(async (path, options = {}) => {
     if (path.startsWith('/v1/admin/identity/admins?')) return { items: [ADMIN], nextCursor: null }
     if (path === '/v1/admin/identity/roles')
-      return { items: [{ roleCode: 'programme_reviewer', displayName: 'Programme reviewer' }] }
+      return {
+        items: [
+          { roleCode: 'programme_reviewer', displayName: 'Programme reviewer', scopes: ['geodata.review'] },
+          {
+            roleCode: 'programme_admin',
+            displayName: 'Programme administrator',
+            scopes: ['geodata.review', 'geodata.import', 'programmes.manage'],
+          },
+        ],
+      }
     if (path.startsWith('/v1/programmes?')) return { items: PROGRAMMES, nextCursor: null }
     if (path === `/v1/admin/identity/admins/${ADMIN.id}/scopes`) return { scopes: [], roles: [] }
     if (path === `/v1/admin/identity/admins/${ADMIN.id}/sessions`) return { items: [] }
@@ -99,6 +108,86 @@ describe('Admins · the grant form', () => {
 
     const post = api.mock.calls.find(([, options]) => options?.method === 'POST')
     expect(post[1].body).toEqual({ roleCode: 'programme_reviewer' })
+  })
+
+  it('ticks every scope of the chosen role, so the default is the role in full', async () => {
+    const wrapper = await openDetail()
+    await wrapper.find(`#grant-role-${ADMIN.id}`).setValue('programme_admin')
+    await flushPromises()
+
+    const boxes = wrapper.findAll(`#grant-scopes-${ADMIN.id} input[type="checkbox"]`)
+    expect(boxes.map((box) => box.element.checked)).toEqual([true, true, true])
+    expect(wrapper.find(`#grant-scopes-${ADMIN.id} legend`).text()).toContain('Scopes to confer')
+  })
+
+  it('sends no scopes at all when the grant is the role in full', async () => {
+    const wrapper = await openDetail()
+    await wrapper.find(`#grant-role-${ADMIN.id}`).setValue('programme_admin')
+    await wrapper.find(`#grant-role-${ADMIN.id}`).element.form.dispatchEvent(new Event('submit'))
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, options]) => options?.method === 'POST')
+    // Not `scopes: []` and not all three: omitted, because an unnarrowed grant must stay
+    // unnarrowed rather than carry a list that happens to be complete today.
+    expect(post[1].body).toEqual({ roleCode: 'programme_admin' })
+  })
+
+  it('carries exactly the ticked scopes when the grant is narrowed', async () => {
+    const wrapper = await openDetail()
+    await wrapper.find(`#grant-role-${ADMIN.id}`).setValue('programme_admin')
+    const boxes = wrapper.findAll(`#grant-scopes-${ADMIN.id} input[type="checkbox"]`)
+    await boxes[1].setValue(false)
+    await boxes[2].setValue(false)
+    await wrapper.find(`#grant-role-${ADMIN.id}`).element.form.dispatchEvent(new Event('submit'))
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, options]) => options?.method === 'POST')
+    expect(post[1].body).toEqual({ roleCode: 'programme_admin', scopes: ['geodata.review'] })
+  })
+
+  it('refuses to submit a checklist with nothing ticked rather than granting everything', async () => {
+    // The trap this control has to avoid: the API reads `scopes: []` as "the role in full",
+    // so an all-unticked checklist would grant every scope while looking like none.
+    const wrapper = await openDetail()
+    await wrapper.find(`#grant-role-${ADMIN.id}`).setValue('programme_reviewer')
+    const box = wrapper.find(`#grant-scopes-${ADMIN.id} input[type="checkbox"]`)
+    await box.setValue(false)
+    await flushPromises()
+
+    expect(wrapper.find(`#grant-scopes-${ADMIN.id}`).text()).toContain(
+      'This would grant the role no scopes at all',
+    )
+    expect(wrapper.findAll('button').find((button) => button.text() === 'Grant').attributes('disabled'))
+      .toBeDefined()
+  })
+
+  it('shows the narrowing beside a grant that has one', async () => {
+    api.mockImplementation(async (path) => {
+      if (path.startsWith('/v1/admin/identity/admins?')) return { items: [ADMIN], nextCursor: null }
+      if (path === '/v1/admin/identity/roles') return { items: [] }
+      if (path.startsWith('/v1/programmes?')) return { items: PROGRAMMES, nextCursor: null }
+      if (path.endsWith('/scopes'))
+        return {
+          scopes: ['geodata.review'],
+          roles: [
+            {
+              id: '44444444-4444-4444-8444-444444444444',
+              roleCode: 'programme_admin',
+              programmeId: null,
+              scopes: ['geodata.review'],
+              grantedAt: '2026-12-01T09:00:00Z',
+              validTo: null,
+            },
+          ],
+        }
+      if (path.endsWith('/sessions')) return { items: [] }
+      throw new Error(`unexpected request: ${path}`)
+    })
+
+    const wrapper = await openDetail()
+    const text = wrapper.text()
+    expect(text).toContain('programme_admin')
+    expect(text).toContain('only geodata.review')
   })
 
   it('says so when the programme list cannot be loaded', async () => {
