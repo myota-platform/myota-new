@@ -230,6 +230,34 @@ Three rules hold across all of them:
 - **Every adapter consumes its reader completely**, because the checksum is of the whole object:
   the GeoJSON scanner stops at the closing `]`, and drains the rest.
 
+#### How the `.osm_pbf` adapter is tested
+
+`osm_pbf` is the one adapter whose input cannot be written by hand in a test: a `.pbf` is
+protobuf, `osmpbfreader` is read-only, and the Rust ecosystem has no PBF writer a test could
+reach for. So the fixture is committed twice, and the two are kept in agreement by a check:
+
+```mermaid
+flowchart LR
+    A[named_nodes.osm<br/>reviewable source, diffable] -->|make fixture-pbf| B[named_nodes.osm.pbf<br/>the bytes the adapter is given]
+    A --> C{tools/check_pbf_fixture.py<br/>in make checks-static}
+    B --> C
+    C -->|same records?| D[ok]
+    C -->|differ| E[FAIL, naming the record<br/>and how to regenerate]
+    B --> F[cargo test --all<br/>tests/osm_pbf_fixture.rs]
+    F --> G[two named nodes become features<br/>the unnamed node and the way do not<br/>properties are the tags<br/>id is node/&lt;id&gt;]
+```
+
+- **The test reads the bytes, not the source**, with `include_bytes!` — so it runs on every
+  machine and in every CI job that runs `cargo test`, with no `osmium` and no database. The
+  `.osm` is there for the person reading the fixture and for the check.
+- **The check compares OPL, not bytes.** A PBF header records the writer's name and version, so
+  identical data from two osmium releases is two different files. Comparing the text form is
+  version-stable and compares exactly what matters: ids, coordinates, tags, order.
+- **The refusal at the ceiling is tested where the limit is a parameter.** `read_all(reader, limit)`
+  exists so `MAX_FEATURES` can be exercised with a 400-byte fixture rather than a 200 001-node
+  one; `features()` is its only caller and passes the constant.
+
+### The two remote formats
 ### The two remote formats
 
 `wfs_geojson` and `arcgis` are services, not files. The worker fetches the source's `homepage`

@@ -1,0 +1,54 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+  The source of `named_nodes.osm.pbf`, and the reason that file is reviewable.
+
+  A `.pbf` is a binary blob: a fixture committed without its source is a fixture nobody can read,
+  check or intentionally change. This XML is the fixture; the `.pbf` beside it is what the adapter
+  is actually given, and `tools/check_pbf_fixture.py` regenerates the second from the first and
+  fails when they describe different data.
+
+  Regenerate after editing this file, from the repository root:
+
+      make fixture-pbf
+
+  (`tools/check_pbf_fixture.py`, which `make checks-static` runs in its checking form.)
+
+  The same program in its checking form runs in `make checks-static`, so the way a person
+  regenerates and the way the build verifies cannot drift apart. Do not hand-edit the
+  `.pbf`: it is a binary, and a human edit to it would be unreviewable.
+
+  What it is built to contain, and why each part is here:
+
+    node 1001  named, two extra tags      → a feature, its tags as properties
+    node 1002  named, different tags      → a second feature
+    node 1003  no `name` tag              → skipped: a bench is not a place in a catalogue
+    way  2001  named, three nodes         → skipped: ways need an id→node index of the whole
+                                            file, which this adapter deliberately does not build
+
+  Coordinates are around Avilés, Asturias — the region the first programmes cover — but the places
+  are ordinary OSM records, not a curated sample: the adapter maps tags and does not interpret
+  them.
+-->
+<osm version="0.6" generator="hand-written fixture" upload="false">
+  <node id="1001" lat="43.3830000" lon="-5.8550000" version="1" changeset="1" timestamp="2024-01-01T00:00:00Z">
+    <tag k="name" v="Pico Naranco"/>
+    <tag k="natural" v="peak"/>
+    <tag k="ele" v="642"/>
+  </node>
+  <node id="1002" lat="43.3960000" lon="-5.8630000" version="1" changeset="1" timestamp="2024-01-01T00:00:00Z">
+    <tag k="name" v="Embalse de Trasona"/>
+    <tag k="natural" v="water"/>
+    <tag k="water" v="reservoir"/>
+  </node>
+  <!-- No `name`: the adapter's filter, and the test's proof that the filter runs. -->
+  <node id="1003" lat="43.4000000" lon="-5.8700000" version="1" changeset="1" timestamp="2024-01-01T00:00:00Z">
+    <tag k="amenity" v="bench"/>
+  </node>
+  <way id="2001" version="1" changeset="1" timestamp="2024-01-01T00:00:00Z">
+    <nd ref="1001"/>
+    <nd ref="1002"/>
+    <nd ref="1003"/>
+    <tag k="name" v="Senda del Embalse"/>
+    <tag k="highway" v="path"/>
+  </way>
+</osm>

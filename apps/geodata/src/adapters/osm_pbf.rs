@@ -36,14 +36,22 @@ pub const MAX_FEATURES: usize = 200_000;
 pub fn features(
     reader: Box<dyn Read + Send>,
 ) -> impl Iterator<Item = Result<Vec<u8>, AdapterError>> {
-    match read_all(reader) {
+    match read_all(reader, MAX_FEATURES) {
         Ok(features) => features.into_iter(),
         Err(error) => vec![Err(error)].into_iter(),
     }
 }
 
-fn read_all(
+/// Read every named node, refusing at `limit` features.
+///
+/// The limit is a parameter rather than the constant itself so the refusal can be tested with a
+/// three-node fixture instead of a 200 001-node one. A ceiling that is only exercised by a file
+/// nobody will ever commit is a ceiling whose error message nobody has read, and the message is
+/// the whole user-visible behaviour — the run fails with an explanation, not an out-of-memory
+/// kill. `features` is the only caller and passes [`MAX_FEATURES`].
+pub(crate) fn read_all(
     reader: Box<dyn Read + Send>,
+    limit: usize,
 ) -> Result<Vec<Result<Vec<u8>, AdapterError>>, AdapterError> {
     let mut pbf = OsmPbfReader::new(reader);
     let mut features = Vec::new();
@@ -58,12 +66,16 @@ fn read_all(
                 )))
             }
         };
-        let Some(name) = node.tags.get("name") else {
+        // A node with no `name` is not a place a catalogue can list: every feature needs a label,
+        // and an unnamed bench in a park is not one. Checked by presence rather than by reading
+        // the value, because the value is not used here — it becomes a property with every other
+        // tag below.
+        if !node.tags.contains_key("name") {
             continue;
-        };
-        if features.len() >= MAX_FEATURES {
+        }
+        if features.len() >= limit {
             return Err(AdapterError::Malformed(format!(
-                "the file holds more than {MAX_FEATURES} named places, which is more than one \
+                "the file holds more than {limit} named places, which is more than one \
                  import is for; split it by region or load it directly"
             )));
         }
@@ -85,7 +97,44 @@ fn read_all(
             point(node.lon(), node.lat()),
             Some(format!("node/{}", node.id.0)),
         )));
-        let _ = name;
     }
     Ok(features)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The ceiling, which cannot be reached through `features()` without a file nobody would
+    //! commit. Everything else about this adapter is asserted against the real fixture bytes in
+    //! `tests/osm_pbf_fixture.rs`.
+
+    use super::*;
+    use std::io::Cursor;
+
+    /// The same committed fixture the integration test reads.
+    const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/named_nodes.osm.pbf");
+
+    #[test]
+    fn a_file_over_the_ceiling_is_refused_by_name_rather_than_truncated() {
+        let error = read_all(Box::new(Cursor::new(FIXTURE)), 1)
+            .expect_err("two named nodes is more than a ceiling of one");
+        let message = error.to_string();
+        assert!(
+            message.contains("more than 1 named places"),
+            "the refusal must name the limit the operator can act on, got: {message}"
+        );
+        // Refused, not truncated: `read_all` returns `Err`, so no caller ever sees one feature and
+        // an implied success. A truncated import is worse than a failed one — it publishes a
+        // catalogue that is silently missing places.
+    }
+
+    #[test]
+    fn a_file_exactly_at_the_ceiling_is_read_whole() {
+        let features =
+            read_all(Box::new(Cursor::new(FIXTURE)), 2).expect("at the ceiling is not over it");
+        assert_eq!(
+            features.len(),
+            2,
+            "both named nodes, and the way still skipped"
+        );
+    }
 }

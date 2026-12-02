@@ -217,6 +217,49 @@ async fn a_gpx_file_becomes_a_waypoint_and_a_track() {
     assert_eq!(run["status"], "review", "{run}");
 }
 
+/// The committed PBF and the `.osm` it is built from (`tools/check_pbf_fixture.py` proves they
+/// still agree). Included at compile time: a fixture found by a relative path at run time breaks
+/// when the test binary runs from elsewhere, and the failure then looks like a broken adapter.
+const OSM_PBF: &[u8] = include_bytes!("fixtures/named_nodes.osm.pbf");
+
+#[tokio::test]
+async fn an_osm_pbf_file_becomes_one_candidate_per_named_node() {
+    let Some(harness) = Harness::new().await else {
+        return;
+    };
+    let admin = harness.admin();
+    let source = harness
+        .source_with_category("osm_pbf", Some("summit"))
+        .await;
+    let (run_id, candidates, errors) = import(
+        &harness,
+        &admin.token,
+        source,
+        Uuid::new_v4(),
+        OSM_PBF,
+        "osm_pbf",
+    )
+    .await;
+
+    // The fixture holds three nodes and one way: two nodes carry a `name`, one does not, and the
+    // way is skipped at the container level. Two candidates is the mapping doing all of that.
+    assert_eq!(
+        candidates, 2,
+        "a named node is a place, an unnamed one is not, and a way is not a node"
+    );
+    assert_eq!(
+        errors, 0,
+        "the category's geometry policy is a point and both candidates are points"
+    );
+
+    let run = run_status(&harness, &admin.token, run_id).await;
+    assert_eq!(run["status"], "review", "{run}");
+    // The run's counts are the only report a PBF import gives: a mapping that produced nothing
+    // reads exactly like a file that held nothing.
+    assert_eq!(run["counts"]["total"], 2, "{run}");
+    assert_eq!(run["counts"]["valid"], 2, "{run}");
+}
+
 #[tokio::test]
 async fn a_csv_with_wkt_becomes_candidates_and_refuses_a_projected_row() {
     let Some(harness) = Harness::new().await else {

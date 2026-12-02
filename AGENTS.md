@@ -808,6 +808,15 @@ password to render a page is how a control gets worked around.
   - **end-to-end** — through the gateway against a deployed stack.
 - Tests are deterministic and independent: no shared mutable fixtures, no
   ordering dependencies, no reliance on wall-clock sleeps.
+- **A binary fixture is committed with its source, and a check proves they agree.**
+  `apps/geodata/tests/fixtures/named_nodes.osm` is the source; the `.osm.pbf` beside it is
+  what the adapter is given. Neither alone is acceptable: a `.pbf` alone is a blob nobody can
+  review, and the `.osm` alone makes every test that reads it need `osmium` installed — which
+  is a test that skips, and a skipped test is the silence it exists to remove.
+  `tools/check_pbf_fixture.py` regenerates the binary from the source and compares the two as
+  OPL text (PBF headers embed the writer's version, so a byte comparison would break on an
+  osmium upgrade that changed nothing that matters). `make fixture-pbf` regenerates; the check
+  form runs in `make checks-static`. Never hand-edit a committed binary fixture.
 - CI gates on the full suite; a red test is never bypassed to ship.
 
 ## 11. Email flows are security-critical, not plumbing

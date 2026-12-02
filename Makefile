@@ -189,6 +189,10 @@ verify-full: verify checks-ops checks-browser
 	@echo ""
 	@echo "verify-full: ok  (browser and diagrams rendering included)"
 
+.PHONY: fixture-pbf
+fixture-pbf:
+	@python3 tools/check_pbf_fixture.py --write
+
 .PHONY: clean
 clean:
 	@for dir in $(RUST_CRATE_DIRS); do ( cd "$$dir" && cargo clean --quiet ); done

@@ -86,6 +86,19 @@ jobs:
         working-directory: ${{ inputs.path }}
         run: cargo test --all
 
+      # A committed `.pbf` fixture is reviewable only if its `.osm` source is committed beside
+      # it, and trustworthy only if something proves the two still describe the same data. The
+      # Rust test above reads the bytes, so it needs no tooling; this check is the other half and
+      # does need `osmium`. It skips (exit 0, with a note) where the tool is absent, which is why
+      # it is installed here rather than assumed.
+      - name: the PBF fixture still matches its OSM source
+        if: hashFiles('apps/geodata/tests/fixtures/*.osm') != ''
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          python3 tools/check_pbf_fixture.py
+
   image:
     name: image
     needs: verify
