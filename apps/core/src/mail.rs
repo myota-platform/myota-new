@@ -214,7 +214,16 @@ impl SmtpSettings {
         }
 
         if self.tls == Tls::StartTls {
-            expect(&mut stream, "220")?;
+            // The command itself. It was missing: the branch read the `220` reply to a
+            // `STARTTLS` that was never sent, so against a real relay the client blocked on a
+            // reply that would not arrive until the socket's read timeout fired —
+            // "transient: reading a reply: Resource temporarily unavailable (os error 11)".
+            // Every test used `maildrop` or `Tls::None`, so nothing spoke to a server that
+            // offers STARTTLS; the first real send found it.
+            let answer = command(&mut stream, "STARTTLS")?;
+            if !answer.starts_with("220") {
+                return Err(code_error(&answer));
+            }
             let plain = stream
                 .into_plain()
                 .ok_or_else(|| MailError::Permanent("STARTTLS on a TLS stream".to_string()))?;
@@ -253,15 +262,14 @@ impl SmtpSettings {
             .and_then(|()| stream.flush())
             .map_err(|error| MailError::Transient(error.to_string()))?;
         let answer = read_reply(&mut stream)?;
-        // A relay's queue id, when it gives one, is what a bounce cites later.
-        let id = answer
-            .split_whitespace()
-            .nth(1)
-            .map(str::to_string)
-            .unwrap_or_else(|| "smtp".to_string());
         if !answer.starts_with('2') {
             return Err(code_error(&answer));
         }
+        // A relay's queue id, when it gives one, is what a bounce cites later. The second
+        // token is the enhanced status code — `250 2.0.0 Ok: queued as 4F2A1C` would have been
+        // recorded as `2.0.0`, which cites nothing — so the queue id is read where relays put
+        // it and the whole reply is the fallback.
+        let id = provider_id(&answer);
         let _ = command(&mut stream, "QUIT");
         Ok(id)
     }
@@ -289,6 +297,43 @@ fn envelope(from: &str, from_name: &str, to: &str, message: &Message) -> String 
          --{boundary}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}\r\n\
          --{boundary}--\r\n.\r\n"
     )
+}
+
+/// The queue id from a relay's acceptance reply, or the reply itself.
+///
+/// Postfix and mailcow both say `250 2.0.0 Ok: queued as <ID>`; some say
+/// `250 <ID> Message accepted`. The id is what a bounce or a delivery report cites, and it is
+/// recorded on the notification so an operator can find the message in the relay's log.
+fn provider_id(reply: &str) -> String {
+    let lowered = reply.to_ascii_lowercase();
+    if let Some(position) = lowered.find("queued as ") {
+        let rest = &reply[position + "queued as ".len()..];
+        if let Some(id) = rest.split_whitespace().next() {
+            return id.trim_matches(|c: char| c == '<' || c == '>').to_string();
+        }
+    }
+    // `250 <id> …` — a bare queue id in the second position that is not a status code.
+    let mut tokens = reply.split_whitespace();
+    let code = tokens.next().unwrap_or_default();
+    if let Some(candidate) = tokens.next() {
+        let looks_like_status = candidate.len() == 5
+            && candidate.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && candidate.matches('.').count() == 2;
+        if !looks_like_status && candidate.chars().any(|c| c.is_ascii_alphanumeric()) {
+            return candidate
+                .trim_matches(|c: char| c == '<' || c == '>')
+                .to_string();
+        }
+    }
+    // No queue id: keep what the relay said rather than inventing a word for it. A reply of
+    // `250 ok` is a relay whose log is the only place the message can be found, and an
+    // operator looking at `provider_id` should see that it said `ok`.
+    let said = reply[code.len().min(reply.len())..].trim();
+    if said.is_empty() {
+        "smtp".to_string()
+    } else {
+        said.to_string()
+    }
 }
 
 /// A line that begins with a dot is escaped, because a lone dot ends the DATA section.
@@ -471,6 +516,177 @@ mod tests {
         assert!(body.ends_with("--\r\n.\r\n"), "{body}");
     }
 
+    /// A scripted SMTP server on a real socket.
+    ///
+    /// The conversation was never tested against a socket, and that is how a `STARTTLS` branch
+    /// that never sent `STARTTLS` survived: every test used `maildrop` or `Tls::None`. This
+    /// speaks just enough of the protocol to hold the client to the request/response order,
+    /// and returns the lines it received so a test can assert what was sent and when.
+    fn scripted_server(
+        script: Vec<&'static str>,
+    ) -> (
+        std::net::SocketAddr,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("the address");
+        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = std::sync::Arc::clone(&received);
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Write};
+            let (socket, _) = listener.accept().expect("a connection");
+            let mut writer = socket.try_clone().expect("a clone");
+            let mut reader = BufReader::new(socket);
+            writer.write_all(script[0].as_bytes()).expect("greeting");
+            writer.flush().expect("flush");
+
+            // One reply per client line, except that `354` means "send the body, then I answer":
+            // the acceptance comes *after* the body, which is the ordering the first version of
+            // this helper got wrong — it waited for the next command while the client waited for
+            // the acceptance, and both sat until the socket timed out.
+            let mut next = 1;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || next >= script.len() {
+                    break;
+                }
+                log.lock().expect("log").push(line.trim_end().to_string());
+                let reply = script[next];
+                next += 1;
+                writer.write_all(reply.as_bytes()).expect("reply");
+                writer.flush().expect("flush");
+
+                if reply.starts_with("354") {
+                    loop {
+                        let mut body_line = String::new();
+                        if reader.read_line(&mut body_line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        log.lock()
+                            .expect("log")
+                            .push(body_line.trim_end().to_string());
+                        if body_line == ".\r\n" {
+                            break;
+                        }
+                    }
+                    if next < script.len() {
+                        writer
+                            .write_all(script[next].as_bytes())
+                            .expect("acceptance");
+                        writer.flush().expect("flush");
+                        next += 1;
+                    }
+                }
+            }
+        });
+        (address, received)
+    }
+
+    fn smtp_mailer(address: std::net::SocketAddr, tls: Tls, credentials: bool) -> Mailer {
+        let (host, port) = (address.ip().to_string(), address.port());
+        Mailer {
+            transport: Transport::Smtp(SmtpSettings {
+                host,
+                port,
+                tls,
+                username: credentials.then(|| "user@example.org".to_string()),
+                password: credentials.then(|| "secret".to_string()),
+                from: "no-reply@example.org".to_string(),
+                from_name: "MyOTA".to_string(),
+            }),
+            from: "no-reply@example.org".to_string(),
+            from_name: "MyOTA".to_string(),
+        }
+    }
+
+    #[test]
+    fn the_queue_id_is_read_from_each_shape_a_relay_uses() {
+        // Postfix and mailcow.
+        assert_eq!(provider_id("250 2.0.0 Ok: queued as 4F2A1C"), "4F2A1C");
+        // Exchange-style: the id in the second position.
+        assert_eq!(provider_id("250 <QUEUEID-2> Message accepted"), "QUEUEID-2");
+        // No id at all: what the relay said, so the ledger is not inventing a word.
+        assert_eq!(provider_id("250 ok"), "ok");
+        // A bare code.
+        assert_eq!(provider_id("250"), "smtp");
+    }
+
+    #[test]
+    fn the_client_sends_starttls_before_it_expects_the_go_ahead() {
+        // The bug: the branch read the `220` reply to a command it never issued, so against a
+        // real relay the client blocked until the socket timed out. The server here refuses
+        // STARTTLS with `454`, which the client must report — and the assertion that matters is
+        // that the server *received* `STARTTLS` before anything else was expected.
+        let (address, received) = scripted_server(vec![
+            "220 fake ESMTP\r\n",
+            "250-fake\r\n250-STARTTLS\r\n250 OK\r\n",
+            "454 4.7.0 TLS not available\r\n",
+        ]);
+        let mailer = smtp_mailer(address, Tls::StartTls, false);
+        let error = mailer
+            .send_blocking("someone@example.net", &message())
+            .expect_err("a relay that refuses STARTTLS is a failure");
+        let sent = received.lock().expect("log").clone();
+        assert!(
+            sent.iter().any(|line| line.starts_with("STARTTLS")),
+            "the client never sent STARTTLS; it said: {sent:?}"
+        );
+        assert!(
+            sent[1].starts_with("STARTTLS"),
+            "STARTTLS must follow EHLO: {sent:?}"
+        );
+        assert!(format!("{error}").contains("454"), "{error}");
+    }
+
+    #[test]
+    fn a_plain_relay_receives_the_whole_conversation() {
+        let (address, received) = scripted_server(vec![
+            "220 fake ESMTP\r\n",
+            "250 fake\r\n",
+            "250 2.1.0 Ok\r\n",
+            "250 2.1.5 Ok\r\n",
+            "354 End data with <CR><LF>.<CR><LF>\r\n",
+            "250 2.0.0 Ok: queued as 4F2A1C\r\n",
+            "221 Bye\r\n",
+        ]);
+        let mailer = smtp_mailer(address, Tls::None, false);
+        let id = mailer
+            .send_blocking("someone@example.net", &message())
+            .expect("a plain relay on loopback accepts the message");
+
+        // The queue id, not the enhanced status code: `2.0.0` cites nothing in a bounce.
+        assert_eq!(id, "4F2A1C");
+
+        let sent = received.lock().expect("log").clone();
+        // The commands, in order, each asked for before the server answers it.
+        let commands: Vec<&str> = sent
+            .iter()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|word| matches!(*word, "EHLO" | "MAIL" | "RCPT" | "DATA" | "QUIT"))
+            .collect();
+        assert_eq!(
+            commands,
+            ["EHLO", "MAIL", "RCPT", "DATA", "QUIT"],
+            "the client must ask for each step before the server answers it: {sent:?}"
+        );
+
+        // The body, on the wire: headers, the dot-stuffed line, and the terminator last.
+        assert!(
+            sent.iter()
+                .any(|line| line == "Subject: Confirm your address"),
+            "{sent:?}"
+        );
+        assert!(
+            sent.iter().any(|line| line.starts_with("..leading")),
+            "a leading dot must be doubled on the wire: {sent:?}"
+        );
+        assert_eq!(
+            sent[sent.len() - 2],
+            ".",
+            "the body ends with the lone dot: {sent:?}"
+        );
+    }
+
     #[test]
     fn a_maildrop_message_is_written_and_named_after_the_recipient() {
         let directory =
@@ -539,8 +755,11 @@ mod tests {
                             break;
                         }
                     }
+                    // The shape a real relay uses. The assertion below used to read `2.0.0`
+                    // with the comment "the relay's queue id is what a bounce would cite" —
+                    // it was citing the enhanced status code, and the test preserved it.
                     socket
-                        .write_all(b"250 2.0.0 queued-as-QUEUEID-1\r\n")
+                        .write_all(b"250 2.0.0 Ok: queued as QUEUEID-1\r\n")
                         .expect("queued");
                 } else if upper.starts_with("QUIT") {
                     socket.write_all(b"221 bye\r\n").expect("bye");
@@ -570,7 +789,7 @@ mod tests {
             )
             .expect("delivered");
         // The relay's queue id is what a bounce would cite.
-        assert_eq!(id, "2.0.0");
+        assert_eq!(id, "QUEUEID-1");
 
         let seen = server.join().expect("server");
         let joined = seen.join("\n");

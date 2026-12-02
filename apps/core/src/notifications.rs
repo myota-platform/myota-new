@@ -153,6 +153,20 @@ pub async fn delivered(
     transaction.commit().await
 }
 
+/// How many times a notification is attempted before it is `dead`.
+///
+/// The same number as the schema's `notification_attempts_bounded` CHECK; a second constant is a
+/// second truth, so the test below asserts they agree by inserting at both edges.
+pub const MAX_ATTEMPTS: i32 = 8;
+
+/// The attempt number a row may carry: one-based, and never above the ceiling the schema
+/// enforces. A retry computed from a row already at the ceiling clamps rather than failing the
+/// UPDATE, which is what turned a merely-retrying job into a database error.
+#[must_use]
+pub fn bounded_attempt(attempt: i32) -> i32 {
+    attempt.clamp(1, MAX_ATTEMPTS)
+}
+
 /// Records a failed attempt.
 ///
 /// Returns whether the notification is now terminal. A permanent failure is terminal
@@ -165,7 +179,13 @@ pub async fn failed(
     reason: &str,
     transient: bool,
 ) -> Result<bool, sqlx::Error> {
-    let terminal = !transient || attempt >= 8;
+    // The ceiling is a `CHECK (attempts BETWEEN 0 AND 8)` in the schema, and the count is what
+    // stops an endless retry. Writing a number above it therefore does not "record one more
+    // attempt" — it makes the write fail, and the job that was merely retrying becomes a
+    // database error an operator has to read. Observed exactly that against a real relay: a
+    // claimed retry computed `attempts + 1` from a row already at 8 and the UPDATE was refused.
+    let attempt = bounded_attempt(attempt);
+    let terminal = !transient || attempt >= MAX_ATTEMPTS;
     let mut transaction = pool.begin().await?;
     sqlx::query(
         "UPDATE notification
