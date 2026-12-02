@@ -116,7 +116,7 @@ api:
 # `tools/check_images.py` fails the build if any entry here is a tag instead of a digest,
 # names the wrong image, or describes a service with no Dockerfile.
 images:
-  activity: ghcr.io/myota-platform/myota-new-activity@sha256:4aca949f94905a02f877a3da79eb9a3eb6a443db4366f5b1d96fe7577d82c33b
+  activity: ghcr.io/myota-platform/myota-new-activity@sha256:44c9fccaef07ebc279e9904f28844702d9b131f6a607c88e4b3628dea9ab3d98
   admin-web: ghcr.io/myota-platform/myota-new-admin-web@sha256:6e55afa21d67703426623af868bd9aec129cbed1d0d90b30759e7c15c18f2751
   core: ghcr.io/myota-platform/myota-new-core@sha256:19964ff7a1fccffa1ca2a09db01c5d53715278f561f35056dc8da1eb04f00064
   gateway: ghcr.io/myota-platform/myota-new-gateway@sha256:1c6b6828804c21af0d2dffb4a95d55755552c47357729f83e950b5ae517c0528
