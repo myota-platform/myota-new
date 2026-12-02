@@ -908,7 +908,20 @@ Rules that must not be relaxed:
 - **Two transports, one of which cannot reach production.** `smtp` is real;
   `maildrop` writes `.eml` files and must be refused when
   `CORE_ENVIRONMENT=production`, in the binary and not only in the values file.
-  The chart's default environment is `production` for this reason.
+  The chart's default environment is `production` for this reason. **The test
+  environment sends through the relay** (`mail.spainip.es:587`), because a flow whose
+  mail is written to a file proves the pipeline and not the delivery.
+- **A relay's settings are a ConfigMap and its password is a Secret.**
+  `myota-core-smtp` is rendered by `deploy/myota/templates/configmap-smtp.yaml` and
+  carries the host, port, TLS mode, sender and **username**; the Secret of the same
+  name holds one key, `password`, applied by hand. A username is a mailbox, not a
+  credential, and putting one in a Secret is how a person changing the relay edits the
+  wrong object. The password is referenced only when a username is configured — an
+  anonymous relay is a supported shape, and a username with no password is a
+  combination the binary refuses to start with. `tools/check_smtp.py` reads the
+  **rendered** chart and fails on any of: a password in a ConfigMap, settings inline in
+  a Deployment, a username with no password, a credential on an anonymous relay, or any
+  SMTP value when the transport is not `smtp`.
 - **`template` is an allowlisted id**, never caller-supplied text. Otherwise the
   notification system is an open relay.
 - **Password reset revokes every session.** A reset means the password was lost or

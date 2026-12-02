@@ -68,7 +68,11 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // ------------------------------------------------------------------
 
         objectStorage = softwareSystem "Silo object storage" "S3-compatible object store" "External"
-        smtp = softwareSystem "SMTP Relay" "Outbound mail for core-worker" "External"
+        // The relay is real, not hypothetical: the mailcow instance this server already runs
+        // (X33). Its settings are a ConfigMap and its password a Secret — deployment detail
+        // that would be two orphan boxes in the deployment view, so the wiring is drawn in
+        // `email-flows.md` and stated here rather than added as unconnected nodes.
+        smtp = softwareSystem "SMTP Relay" "mail.spainip.es:587, STARTTLS" "External"
         tiles = softwareSystem "Tile server" "Raster map tiles" "External"
 
         // ------------------------------------------------------------------

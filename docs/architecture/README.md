@@ -309,6 +309,9 @@ Nothing is sent inline. The handler writes a `notification` row and its
 commit together: if the send fails, the token still exists and a resend works. The
 transport is SMTP, or `maildrop` — a test-only file transport that the binary
 refuses in production ([ADR-0015](../decisions/0015-mail-is-queued-and-has-two-transports.md)).
+The test environment sends through a real relay (`mail.spainip.es:587`); its settings are
+the `myota-core-smtp` ConfigMap and its password is the Secret of the same name, so a new
+relay is a reviewable diff and a rotated password is a hand-applied secret.
 
 Two properties are load-bearing and easy to lose:
 

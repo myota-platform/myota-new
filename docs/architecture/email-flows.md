@@ -30,8 +30,10 @@ sequenceDiagram
     autonumber
     participant API as core (API)
     participant DB as myota_core
+    participant CM as ConfigMap myota-core-smtp
+    participant SEC as Secret myota-core-smtp
     participant W as core-worker
-    participant SMTP as SMTP relay or maildrop
+    participant SMTP as mail.spainip.es:587
 
     API->>DB: BEGIN
     API->>DB: domain change (account, verification_token)
@@ -43,7 +45,9 @@ sequenceDiagram
     W->>DB: claim ops.job SKIP LOCKED, lease
     W->>DB: read notification (queued)
     W->>DB: check email_suppression
-    W->>SMTP: render + send
+    W->>CM: settings (envFrom: host, port, TLS, sender, username)
+    W->>SEC: password (secretKeyRef, only when a username is set)
+    W->>SMTP: STARTTLS, AUTH, render + send
     alt accepted
         W->>DB: status=delivered, provider_id, attempts
         W->>DB: job completed
@@ -71,7 +75,7 @@ Why this shape and not a direct send in the request handler:
 | Attempts before dead | 8 (`notification_attempts_bounded`) |
 | Worker concurrency | 8 claims per pass, leased per replica |
 | Idle poll | 2 s |
-| Transport | `CORE_MAIL_TRANSPORT=smtp` or `maildrop` |
+| Transport | `CORE_MAIL_TRANSPORT=smtp` (test, production) or `maildrop` (a flow test with no relay) |
 
 ## Two transports, one of which cannot reach production
 
@@ -80,15 +84,60 @@ and a refusal at startup if `CORE_SMTP_TLS=none` names a host that is not loopba
 cluster-local — the difference between a configured relay and a credential sent in the clear.
 
 `maildrop` writes each rendered message as an `.eml` file into `CORE_MAIL_DIR` and reports it
-delivered. It exists because this cluster has no relay, and a flow that cannot be exercised
-in the test environment is a flow that is only tested by reading it. It is refused twice:
-`Config` returns an error when `CORE_ENVIRONMENT=production`, and the worker checks again
-before it claims anything. The chart mounts the directory as an `emptyDir`, so the messages
-go with the pod — there is no mailbox to leave behind.
+delivered. It exists because a flow that cannot be exercised in the test environment is a flow
+that is only tested by reading it. It is refused twice: `Config` returns an error when
+`CORE_ENVIRONMENT=production`, and the worker checks again before it claims anything. The chart
+mounts the directory as an `emptyDir`, so the messages go with the pod — there is no mailbox to
+leave behind.
 
-The test environment therefore runs `environment: test` and `mail: {transport: maildrop}`.
-Production must run `smtp`; the chart's default `environment` is `production` precisely so a
-rendered bundle cannot quietly keep the file transport.
+**The test environment sends through a real relay**, as of X33: `mail.spainip.es:587`,
+STARTTLS, the mailcow instance this server already runs for `ham-bbs`. It runs `maildrop` no
+longer, because a validation email that is never delivered proves the pipeline and not the
+delivery.
+
+## The relay's configuration is a ConfigMap and its password is a Secret
+
+```mermaid
+flowchart LR
+    V["deploy/fleet/&lt;env&gt;/values.yaml<br/>services.core.mail"] -->|"helm template"| CM["ConfigMap<br/>myota-core-smtp<br/>host · port · TLS · sender · username"]
+    O["operator, by hand (ADR-0003)"] -->|"kubectl create secret"| SEC["Secret<br/>myota-core-smtp<br/>password"]
+    CM -->|"envFrom"| W["core · core-worker<br/>core-relay · core-puller<br/>core-prune"]
+    SEC -->|"secretKeyRef, only<br/>when a username is set"| W
+    W -->|"STARTTLS, AUTH"| R["mail.spainip.es:587"]
+```
+
+
+One mailbox, one password, and two objects with different audiences:
+
+| Object | Holds | Changed by |
+| --- | --- | --- |
+| ConfigMap `myota-core-smtp` | transport, sender and display name, host, port, TLS mode, plaintext permission, **username** | a pull request — the chart renders it from `services.core.mail` |
+| Secret `myota-core-smtp` | one key, `password` | an operator, by hand (ADR-0003), never committed |
+
+The username is in the ConfigMap because a mailbox is not a credential: it appears in the
+relay's logs, it is reviewed in a diff, and changing it rotates nothing. Only the password is a
+Secret.
+
+The four core workloads read the ConfigMap through `envFrom` and the password through one
+`secretKeyRef`, and the password is referenced **only when a username is configured** — an
+anonymous relay on a private network is a supported shape, and the binary's one refused
+combination (a username with no password) cannot be rendered.
+
+`tools/check_smtp.py` reads the **rendered** chart, not the values, and fails when a ConfigMap
+carries a password, when the settings are repeated inline in a Deployment, when a username has
+no password beside it, when an anonymous relay renders a credential at all, or when a transport
+that is not `smtp` renders any of it.
+
+**The sender is the relay's own mailbox, and that is a limitation.** mailcow refuses a `From:`
+the authenticated account does not own —
+
+```
+553 5.7.1 <myota@ea7klk.es>: Sender address rejected: not owned
+```
+
+— so validation mail leaves as `MyOTA <bbs@ea7klk.es>` until a `myota@ea7klk.es` mailbox
+exists on the relay. That is a mailcow-side change, filed as the remaining work in X33 (#70);
+when it is done, `services.core.mail.from` and `smtp.username` change and nothing else does.
 
 ## Tokens
 
