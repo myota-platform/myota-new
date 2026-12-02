@@ -1020,6 +1020,22 @@ is **incomplete**, regardless of whether the code works.
 - **The DSL is authoritative.** If the Mermaid and the model disagree, the model
   is right and the diagram is stale — fix the diagram, not the model, unless the
   model is genuinely wrong.
+- **The published model must be readable, and that is a rule with rules.** A diagram nobody
+  can read is a diagram nobody uses. The first published site had paragraphs inside every
+  element, which made the boxes dominate and the viewer zoom out until nothing was legible;
+  `tools/check_diagrams.py` now enforces what that taught:
+  - **every dynamic view declares `autolayout`.** Without it the static export writes every
+    element at (0,0) — the boxes stack and the diagram is a knot. This is mechanical, not a
+    matter of taste.
+  - **an element description is ≤ 60 characters**, a relationship label ≤ 45, a dynamic step
+    ≤ 60. The description is drawn *inside* the box, so its length is the box's size. The
+    detail belongs here, in `docs/architecture/`, and in the ADRs — not in the picture.
+  - **a deployment view includes a subset of instances.** `include *` over a dozen instances
+    derives an edge for every pair whose containers relate, so one service relationship becomes
+    twelve lines. Split by concern (the request path; anything else) and keep the edge count
+    under what one page can show.
+  - Verify the result by **looking at it**: `node tools/check_structurizr_site.mjs` after
+    `make structurizr-site`, or the URL form against the deployed host.
 - **A new view is cheap; a redrawn picture is not.** Add a Structurizr view rather
   than hand-drawing a new diagram.
 - **Every dynamic-view step must be a declared relationship.** The checker enforces

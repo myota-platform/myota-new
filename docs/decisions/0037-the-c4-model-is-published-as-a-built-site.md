@@ -81,11 +81,20 @@ model, verifying it in a browser, and pinning the digest.**
 — a few minutes — before the site updates. The alternative is a stale diagram, and the whole point
 of this ADR is that the diagram is the thing people trust.
 
-**Cost, and two defects that proved the point.**
+**Cost, and three defects that proved the point.**
 
 - **The publish step published and could not pin.** The checkout had `persist-credentials:
   false`, so the push had no credential and the image existed with nothing pointing at it. The
   workflow now documents why this one, alone among the read-only ones, persists them.
+- **The first model was unreadable on the site it published.** Every element carried a
+  paragraph, so each box was as large as its description; the viewer zoomed out to fit and the
+  container view became a grey web of boxes and labels. Every structural check passed — the
+  DSL compiled, the links resolved, the site drew — because none of them asked whether a person
+  could read it. The fix is three rules now enforced by `tools/check_diagrams.py`: short
+  descriptions (≤ 60 characters; the detail lives in the architecture docs), `autolayout` on
+  every dynamic view (without it the export writes every element at (0,0), which is why the
+  dynamic views were a knot), and a deployment view that includes a subset of instances rather
+  than all twelve. AGENTS §13 carries the same rules.
 - **The web server's CSP blocked the export's own inline script.** `script-src 'self'` looked
   correct — the export loads fourteen scripts from files — but `index.html` also carries one
   inline block the CLI writes, so the deployed page answered `200` and drew nothing, with the
@@ -106,8 +115,8 @@ of this ADR is that the diagram is the thing people trust.
   `structurizr@sha256:3201b463…`, pinned in `deploy/fleet/myota-test/values.yaml` and reconciled
   by Fleet — one replica Ready, HTTP/2 `200`, a Let's Encrypt certificate for the host, and the
   headers above.
-- `node tools/check_structurizr_site.mjs https://myota-test-struct.ea7klk.es` — `132 group(s) ·
-  1841 characters drawn`, no console error, no failed request. The same check against a local
+- `node tools/check_structurizr_site.mjs https://myota-test-struct.ea7klk.es` — the diagram
+  draws, with no console error and no failed request. The same check against a local
   export proves the *model*, and against the host proves the *policy*.
 - `helm template … --show-only templates/deployment-structurizr.yaml` renders one Service, one
   Deployment and one IngressRoute with `Host(\`myota-test-struct.ea7klk.es\`)`.

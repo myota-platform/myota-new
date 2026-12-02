@@ -8,25 +8,40 @@ The Mermaid diagrams in the sibling documents are a **projection** of this model
 written for readability inside a Markdown file. When the two disagree, this file is
 right and the diagram is stale.
 
-## Status: compiled and exported
+## Status: compiled, and readable
 
-The DSL is validated with the Structurizr CLI (`2025.11.09`) and exports twelve
-dynamic views. That is not a claim about intent — it is the result of running the
-parser:
+The DSL is validated with the Structurizr CLI (`2025.11.09`). That is not a claim about
+intent — it is the result of running the parser:
 
 ```
 $ python3 tools/check_diagrams.py
 Structurizr: docs/architecture/structurizr/workspace.dsl
   ok    braces balanced
   ok    15 element(s) declared
-  ok    24 relationship(s) declared
+  ok    23 relationship(s) declared
+  ok    descriptions within bounds and every dynamic view lays out
   ok    dynamic view 'ImportPipeline': 18 step(s) all declared
-  ok    dynamic view 'EntityAuthoring': 13 step(s) all declared
-  ok    dynamic view 'Proposal': 12 step(s) all declared
-  ok    dynamic view 'QsoCorrection': 12 step(s) all declared
-  … eight more views
+  … ten more views
   ok    structurizr-cli compiled the workspace
 ```
+
+### What makes it readable, as rules
+
+The first version of this model passed every structural check and was unreadable on the
+published site: paragraphs inside every element made each box huge, the viewer zoomed out to
+fit, and the diagram was a grey web (ADR-0037). Three rules came out of that, and
+`tools/check_diagrams.py` fails the build on any of them:
+
+| Rule | Why |
+| --- | --- |
+| **Every dynamic view declares `autolayout`** | Without it the static export writes every element at (0,0). The boxes overlap and the picture is a knot — mechanical, not aesthetic. |
+| **Element descriptions ≤ 60 characters, relationship labels ≤ 45, steps ≤ 60** | The description is drawn *inside* the box, so its length is the box's size. Detail belongs in `docs/architecture/` and the ADRs. |
+| **A deployment view includes a subset of instances** | `include *` over twelve instances derives an edge per instance pair: one service relationship becomes twelve lines. |
+
+The deployment model therefore has **two** views' worth of information in one — the request
+path — and the background workloads (worker, relay, puller, prune, watchdog) are listed in
+`scaling.md` rather than drawn, because eight background instances of three services produce
+an unreadable web however it is laid out.
 
 ## Published: <https://myota-test-struct.ea7klk.es>
 

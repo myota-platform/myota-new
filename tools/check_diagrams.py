@@ -288,6 +288,8 @@ def check_structurizr() -> bool:
                      f"{side} {name!r}")
     print(f"  ok    {len(model_rels)} relationship(s) declared")
 
+    check_presentation(model_part, views_part)
+
     for view_name, body in re.findall(
             r"dynamic\s+\w+\s+\"([^\"]+)\".*?\{(.*?)\n\s*\}", views_part, re.S):
         steps = [(m.group(1), m.group(2)) for m in rel.finditer(body)]
@@ -302,6 +304,62 @@ def check_structurizr() -> bool:
 
 
 # ---------------------------------------------------------------------------
+
+
+#: How long a description may be before the box it is drawn in becomes the diagram's dominant
+#: feature. Measured against the 2026-12-02 export, where paragraphs in every element made the
+#: container view unreadable at any zoom: a reader could see boxes and could not read one.
+MAX_ELEMENT_DESCRIPTION = 60
+MAX_RELATIONSHIP_DESCRIPTION = 45
+MAX_STEP_DESCRIPTION = 60
+
+
+def check_presentation(model_part: str, views_part: str) -> None:
+    """What makes a diagram readable, as rules rather than taste.
+
+    Two failures shipped in the first published model, and both are mechanical:
+
+      layout    a dynamic view with no `autolayout` exports every element at (0,0) — the boxes
+                stack on top of one another and the diagram is an unreadable knot. The static
+                export does not compute a layout of its own, so the declaration is required.
+      length    an element's description is drawn inside its box. A paragraph makes the box
+                huge, every neighbour moves away, and the viewer zooms out until nothing is
+                legible. Short descriptions keep the boxes small; the detail belongs in
+                `docs/architecture/` and in the ADRs, which is where a reader looks for it.
+    """
+    element = re.compile(r'^\s*\w+\s*=\s*(?:person|softwareSystem|container)\s+"[^"]*"\s+"([^"]*)"', re.M)
+    for description in element.findall(model_part):
+        if len(description) > MAX_ELEMENT_DESCRIPTION:
+            fail(
+                f"workspace.dsl: element description {len(description)} characters, over "
+                f"{MAX_ELEMENT_DESCRIPTION}: {description[:60]!r}… — the box is drawn at this "
+                f"size; put the detail in the architecture docs"
+            )
+
+    # Model relationships only: a dynamic view's steps are labels on an edge, and they are
+    # checked separately below.
+    relationship = re.compile(r'^\s*\w+\s*->\s*\w+\s+"([^"]*)"\s+"', re.M)
+    for description in relationship.findall(model_part):
+        if len(description) > MAX_RELATIONSHIP_DESCRIPTION:
+            fail(
+                f"workspace.dsl: relationship label {len(description)} characters, over "
+                f"{MAX_RELATIONSHIP_DESCRIPTION}: {description[:60]!r}"
+            )
+
+    for view_name, body in re.findall(
+            r"dynamic\s+\w+\s+\"([^\"]+)\".*?\{(.*?)\n\s*\}", views_part, re.S):
+        if "autolayout" not in body:
+            fail(
+                f"workspace.dsl: dynamic view {view_name!r} has no `autolayout`. Without it the "
+                f"static export writes every element at (0,0) and the boxes overlap."
+            )
+        for description in relationship.findall(body):
+            if len(description) > MAX_STEP_DESCRIPTION:
+                fail(
+                    f"workspace.dsl: dynamic view {view_name!r} step of {len(description)} "
+                    f"characters, over {MAX_STEP_DESCRIPTION}: {description[:60]!r}…"
+                )
+    print("  ok    descriptions within bounds and every dynamic view lays out")
 
 def main() -> int:
     strict = "--strict" in sys.argv[1:] or "--full" in sys.argv[1:]

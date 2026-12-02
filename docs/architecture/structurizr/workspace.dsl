@@ -40,65 +40,64 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // People
         // ------------------------------------------------------------------
 
-        participant = person "Participant" "Finds eligible places, activates them, logs QSOs, and earns awards. Uses the participant login."
-        administrator = person "Administrator" "Curates the place catalogue, defines programmes and policy, and runs award issuance. Uses the admin login with a second factor."
+        participant = person "Participant" "Activates places and logs contacts"
+        administrator = person "Administrator" "Curates the catalogue and programmes"
 
         // ------------------------------------------------------------------
         // The system
         // ------------------------------------------------------------------
 
-        myota = softwareSystem "MyOTA" "Activation platform: spatial catalogue, activations, awards, and programme administration." {
+        myota = softwareSystem "MyOTA" "Activation platform for radio programmes" {
 
-            gateway = container "API Gateway" "Single entry point. Holds the composed OpenAPI contract, serves the playground at /docs, routes by prefix, and enforces the session audience against the route class. Stateless; no database." "Go 1.24, Chi"
+            gateway = container "API Gateway" "Single entry point; holds the contract" "Go, Chi"
 
-            core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger with its operator surfaces (ledger, suppressions, redrive). Also the audit trail and administrator sessions. Four Deployments from one image by argument: `core` serves HTTP, `core worker` claims notification.send jobs and delivers, `core relay` publishes this service's outbox, `core puller` consumes a peer's feed (import.notify) and `core prune` runs as a nightly CronJob." "Rust 2024, Axum, SQLx"
-            geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_ASMVT, source adapters and imports, conflation, review, and provenance. Also proposals: the one write path a participant has, a request for review that an administrator decides. PostGIS lives only here. Three Deployments from one image: `geodata` serves HTTP, `geodata worker` runs imports and the schedule tick, `geodata relay` publishes the outbox." "Rust 2024, Axum, SQLx, geozero"
-            activity = container "activity" "Activations, live QSO logging, award definitions, evaluation and issuance (issued on evidence: no approver and no queue — ADR-0036), statistics, and the two ways a wrong contact stops being wrong: a direct edit while the activation is open, and a recorded correction decision after it closes. Verifies participant tokens itself, from core's published keys; writes award certificates to the records bucket. Three Deployments from one image: `activity` serves HTTP, `activity worker` claims award.evaluate jobs, `activity relay` publishes the outbox." "Go 1.24, net/http, pgx"
+            core = container "core" "Identity, authority, programmes, mail" "Rust, Axum, SQLx"
+            geodata = container "geodata" "Spatial catalogue, imports, proposals" "Rust, Axum, SQLx, geozero"
+            activity = container "activity" "Activations, awards, statistics" "Go, net/http, pgx"
 
-            adminWeb = container "Admin Console" "Operator interface: sign-in with a second factor, imports and review, programmes and awards, identity administration. Holds no token in storage: the refresh credential is an HttpOnly cookie and the access token lives in memory." "Vue 3, Vite" "Static"
-            participantWeb = container "Participant App" "Participant interface: discover, map, live activation, awards." "Svelte 5, Vite" "Static"
+            adminWeb = container "Admin Console" "Operator interface" "Vue 3, Vite" "Static"
+            participantWeb = container "Participant App" "Participant interface" "Svelte 5, Vite" "Static"
 
-            coreDb = container "myota_core" "Accounts, sessions, roles, programmes, notifications, and the ops schema." "PostgreSQL 16" "Database"
-            geoDb = container "myota_geo" "Entities, geometry, sources, imports, conflation, provenance, and the ops schema." "PostgreSQL 16, PostGIS" "Database"
-            activityDb = container "myota_activity" "Activations, QSOs, awards, statistics, and the ops schema." "PostgreSQL 16" "Database"
+            coreDb = container "myota_core" "Accounts, roles, programmes, mail" "PostgreSQL 16" "Database"
+            geoDb = container "myota_geo" "Entities, geometry, imports" "PostgreSQL 16, PostGIS" "Database"
+            activityDb = container "myota_activity" "Activations, QSOs, awards" "PostgreSQL 16" "Database"
         }
 
         // ------------------------------------------------------------------
         // External systems
         // ------------------------------------------------------------------
 
-        objectStorage = softwareSystem "Silo object storage" "S3-compatible store (PGSTY Silo) in namespace silo, shared with other tenants. Three buckets per environment: imports (expires 30 days), content, records. Uploads use presigned URLs signed for the public host, so file bytes never traverse an API replica." "External"
-        smtp = softwareSystem "SMTP Relay" "SMTP relay for outbound email. Consumed by core-worker only, from the notification ledger. An environment without a relay runs the maildrop transport instead, which writes .eml files and is refused in production." "External"
-        tiles = softwareSystem "Tile server" "Raster map tiles for both front ends. Named in libs/ui-map/tiles.json; the Content-Security-Policy of each app allows exactly that host in img-src and nothing else. OpenStreetMap tile usage policy by default: attribution visible, zoom capped at 19." "External"
+        objectStorage = softwareSystem "Silo object storage" "S3-compatible object store" "External"
+        smtp = softwareSystem "SMTP Relay" "Outbound mail for core-worker" "External"
+        tiles = softwareSystem "Tile server" "Raster map tiles" "External"
 
         // ------------------------------------------------------------------
         // Relationships — people to front ends
         // ------------------------------------------------------------------
 
-        participant -> participantWeb "Browses places, activates, and tracks awards" "HTTPS"
-        participantWeb -> tiles "Draws the basemap under the catalogue" "HTTPS, raster tiles"
-        adminWeb -> tiles "Draws the basemap under the review map" "HTTPS, raster tiles"
-        administrator -> adminWeb "Curates the catalogue — by import, by hand, and by deciding proposals — and administers programmes" "HTTPS"
+        participant -> participantWeb "Uses" "HTTPS"
+        participantWeb -> tiles "Draws the basemap" "HTTPS"
+        adminWeb -> tiles "Draws the basemap" "HTTPS"
+        administrator -> adminWeb "Uses" "HTTPS"
         // A presigned URL is a capability the browser exercises itself: the bytes go from
         // the client to storage, and the API's cost per upload is a few hundred bytes of
         // JSON regardless of file size.
-        administrator -> objectStorage "Uploads or downloads a file with a presigned URL" "HTTPS"
+        administrator -> objectStorage "Uploads with a presigned URL" "HTTPS"
 
         // ------------------------------------------------------------------
         // Relationships — front ends to gateway
         // ------------------------------------------------------------------
 
-        participantWeb -> gateway "Calls the participant API" "HTTPS, JSON"
-        adminWeb -> gateway "Calls the admin API" "HTTPS, JSON"
+        participantWeb -> gateway "Calls the API" "HTTPS, JSON"
+        adminWeb -> gateway "Calls the API" "HTTPS, JSON"
 
         // ------------------------------------------------------------------
         // Relationships — gateway to services
         // ------------------------------------------------------------------
 
-        gateway -> core "Routes /v1/auth, /v1/me, /v1/programmes, /v1/admin/auth" "HTTPS"
-        gateway -> geodata "Routes /v1/entities, /v1/imports, /v1/tiles, /v1/proposals" "HTTPS"
-        participant -> geodata "Reads the published catalogue and the map tiles, anonymously, and proposes a place or a correction" "HTTPS"
-        gateway -> activity "Routes /v1/activations, /v1/qsos, /v1/awards, /v1/statistics" "HTTPS"
+        gateway -> core "Routes /v1/auth, /v1/me, /v1/admin" "HTTPS"
+        gateway -> geodata "Routes /v1/entities, /v1/imports" "HTTPS"
+        gateway -> activity "Routes /v1/activations, /v1/awards" "HTTPS"
 
         // ------------------------------------------------------------------
         // Relationships — services to their own database
@@ -108,18 +107,18 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // the deployment view, not a container of the system.
         // ------------------------------------------------------------------
 
-        core -> coreDb "Reads and writes core state" "SQL"
-        geodata -> geoDb "Reads and writes spatial state" "SQL"
-        activity -> activityDb "Reads and writes activity state" "SQL"
+        core -> coreDb "Reads and writes" "SQL"
+        geodata -> geoDb "Reads and writes" "SQL"
+        activity -> activityDb "Reads and writes" "SQL"
 
         // ------------------------------------------------------------------
         // Relationships — services to external systems
         // ------------------------------------------------------------------
 
-        geodata -> objectStorage "Streams import sources and writes attachments" "HTTPS, presigned"
+        geodata -> objectStorage "Streams imports; stores attachments" "HTTPS, presigned"
         activity -> objectStorage "Stores award certificates" "HTTPS, presigned"
         core -> objectStorage "Stores callsign evidence" "HTTPS, presigned"
-        core -> smtp "The worker sends verification, recovery, and address-change mail" "SMTP over TLS, or a file in test"
+        core -> smtp "Sends account mail" "SMTP over TLS"
 
         // ------------------------------------------------------------------
         // Relationships — service to service
@@ -130,65 +129,65 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         // composition.
         // ------------------------------------------------------------------
 
-        core -> activity "Publishes account and programme facts" "Events, pulled"
-        core -> geodata "Publishes programme and account facts" "Events, pulled"
-        geodata -> activity "Publishes entity published and retired facts" "Events, pulled"
-        activity -> core "Publishes award issued and activation closed facts" "Events, pulled"
+        core -> activity "Publishes events" "pulled by activity"
+        core -> geodata "Publishes events" "pulled by geodata"
+        geodata -> activity "Publishes events" "pulled by activity"
+        activity -> core "Publishes events" "pulled by core"
 
         // The one authorisation decision. Every service asks `core`, with a 60-second
         // service token from the client-credentials exchange; the answer is recomputed
         // from the open grants rather than read from the caller's token.
-        geodata -> core "Asks whether an account may review or import (POST /internal/authorize)" "HTTPS, 2s timeout, 60 s service token"
-        geodata -> core "Reads the category vocabulary and the programme slugs, cached 5 minutes" "HTTPS, public"
-        activity -> core "Asks whether an account may manage awards (POST /internal/authorize)" "HTTPS, 2s timeout, 60 s service token"
-        activity -> geodata "Reads entity geometry when an activation closes" "HTTPS, 2s timeout"
-        activity -> geodata "Captures the entity name and elevation at activation start" "HTTPS, 5s timeout"
-        activity -> core "Asks whether the caller holds a verified callsign (POST /internal/callsigns/verify)" "HTTPS, service token"
-        activity -> core "Asks whether an administrator may manage an award (POST /internal/authorize)" "HTTPS, service token"
-        activity -> objectStorage "Writes an award certificate and mints a presigned download" "HTTPS, presigned"
-        geodata -> activity "Reads deletion impact before retiring an entity" "HTTPS, 2s timeout"
+        geodata -> core "Asks authorisation; reads the catalogue" "HTTPS, service token"
+        activity -> core "Asks authorisation and callsign facts" "HTTPS, service token"
+        activity -> geodata "Reads entity geometry" "HTTPS"
+        activity -> geodata "Reads name and elevation" "HTTPS"
 
         // ------------------------------------------------------------------
+        // ------------------------------------------------------------------
         // Deployment — local K3s, namespace myota, Fleet workspace myota
+        //
+        // Every instance carries a variable so the two deployment views can include a
+        // *subset*: including everything produces one edge per pair of instances, and three
+        // containers with four, three and three instances multiply a single relationship into
+        // a dozen. The split is by concern — the request path, and the background work.
         // ------------------------------------------------------------------
 
         deploymentEnvironment "Local K3s" {
 
             deploymentNode "spainip-k3s" "Single-node K3s cluster" "K3s" {
 
-                deploymentNode "myota" "Kubernetes namespace myota, Fleet workspace myota" "Kubernetes" {
+                deploymentNode "myota" "Namespace myota-test; Fleet workspace myota" "Kubernetes" {
 
-                    infrastructureNode traefik "TLS termination, rate limiting, circuit breaking, retries. Single ingress; counters are global." "Traefik"
-                    infrastructureNode pgbouncer "Transaction-mode pooler, one instance per database. Replicas hold pools of 20; the pooler presents 25 server connections regardless of replica count." "PgBouncer"
-                    infrastructureNode fleetConfig "Non-secret configuration, reconciled from Git by Fleet. A change is a pull request; a rollback is a revert." "Kubernetes ConfigMap"
-                    infrastructureNode sopsSecrets "SOPS-encrypted secrets under deploy/myota/secrets. Applied by an operator step, never reconciled, because an automated sync that can decrypt is an automated sync that can leak. The age recipient is shared: myota and bminfo hold ciphertexts under it, and it is rotated before production is deployed (ADR-0030) because thirteen public chart versions shipped these files before X20 deleted them." "SOPS + age"
-                    infrastructureNode signingSecret "myota-core-signing: the Ed25519 seed that signs access and service tokens, and the AES-256-GCM key that encrypts TOTP seeds at rest. Read only by core; the gateway fetches the public half as a JWKS." "Kubernetes Secret"
-                    infrastructureNode serviceClients "myota-core-service-clients: one credential per calling service, exchanged for a 60-second service token. Absent means no service may call an internal endpoint." "Kubernetes Secret"
-                    infrastructureNode releaseRecords "Helm release records: one Secret per revision, written by Helm and read only for its labels (owner, status, name, version). Deleting the newest record of a release left pending past twenty minutes is what frees the release." "Kubernetes Secret"
-                    infrastructureNode fleetWatchdog "fleet-watchdog: a CronJob every ten minutes that deletes a release record stuck pending-install, pending-upgrade or pending-rollback (ADR-0029). Deletes rather than rolls back, because a rollback needs write access to every workload in the namespace. Dry run by default in both the chart and the program." "Go 1.24, client-go"
+                    infrastructureNode traefik "TLS, rate limiting, retries" "Traefik" "Infrastructure,Ingress"
+                    infrastructureNode pgbouncer "One pooler per database" "PgBouncer" "Infrastructure,Pooler"
+                    infrastructureNode fleetConfig "Reconciled from Git" "ConfigMap" "Infrastructure,Config"
+                    infrastructureNode sopsSecrets "Applied by an operator" "SOPS + age" "Infrastructure,Config"
+                    infrastructureNode signingSecret "Token and TOTP keys" "Secret" "Infrastructure,Config"
+                    infrastructureNode serviceClients "Service tokens" "Secret" "Infrastructure,Config"
+                    infrastructureNode releaseRecords "Helm release records" "Secret" "Infrastructure,Config"
+                    infrastructureNode fleetWatchdog "Clears stuck releases" "Go, client-go" "Infrastructure,Watchdog"
 
-                    containerInstance gateway
+                    gatewayIn = containerInstance gateway
+                    adminWebIn = containerInstance adminWeb
+                    participantWebIn = containerInstance participantWeb
 
-                    containerInstance core
-                    coreWorker = containerInstance core "worker" "Claims notification.send: renders the template, sends it, records the attempt."
-                    coreRelay = containerInstance core "relay" "Publishes this service's outbox events, then idles."
-                    corePuller = containerInstance core "puller" "Consumes geodata's event feed into import.notify jobs, one cursor."
-                    corePrune = containerInstance core "prune" "Nightly CronJob: deletes expired rows in bounded batches (retention.md)."
+                    coreIn = containerInstance core
+                    coreWorker = containerInstance core "worker" "Sends queued mail"
+                    coreRelay = containerInstance core "relay" "Publishes the outbox"
+                    corePuller = containerInstance core "puller" "Consumes geodata's feed"
+                    corePrune = containerInstance core "prune" "Nightly retention sweep"
 
-                    containerInstance geodata
-                    geodataWorker = containerInstance geodata "worker" "Runs imports, and on every tick turns a due import_schedule row into one import.refresh job — the slot is claimed through ops.job's unique (kind, scheduled_for) index."
-                    geodataRelay = containerInstance geodata "relay" "Publishes this service's outbox events."
+                    geodataIn = containerInstance geodata
+                    geodataWorker = containerInstance geodata "worker" "Runs imports and the schedule tick"
+                    geodataRelay = containerInstance geodata "relay" "Publishes the outbox"
 
-                    containerInstance activity
-                    activityWorker = containerInstance activity "worker" "Claims award.evaluate and keeps progress current after a close or a correction."
-                    activityRelay = containerInstance activity "relay" "Publishes this service's outbox events."
+                    activityIn = containerInstance activity
+                    activityWorker = containerInstance activity "worker" "Evaluates awards"
+                    activityRelay = containerInstance activity "relay" "Publishes the outbox"
 
-                    containerInstance adminWeb
-                    containerInstance participantWeb
-
-                    containerInstance coreDb
-                    containerInstance geoDb
-                    containerInstance activityDb
+                    coreDbIn = containerInstance coreDb
+                    geoDbIn = containerInstance geoDb
+                    activityDbIn = containerInstance activityDb
                 }
             }
         }
@@ -203,6 +202,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
     // ----------------------------------------------------------------------
     // Views
     // ----------------------------------------------------------------------
+
 
     views {
 
@@ -231,22 +231,23 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         dynamic myota "ImportPipeline" "An administrator imports a geodata source and publishes the result." {
             administrator -> adminWeb "Opens an upload session for a source file"
             adminWeb -> gateway "POST /v1/imports/uploads"
-            gateway -> geodata "Records the declared size and checksum, mints presigned part URLs"
+            gateway -> geodata "Records size/checksum; mints part URLs"
             administrator -> objectStorage "PUTs each part straight to storage"
-            adminWeb -> gateway "POST /v1/imports/uploads/{id}/complete"
-            gateway -> geodata "Assembles, reads the object back, verifies size and SHA-256, writes the snapshot"
+            adminWeb -> gateway "POST …/uploads/{id}/complete"
+            gateway -> geodata "Assembles, verifies the checksum, writes the snapshot"
             administrator -> adminWeb "Starts a run from the snapshot"
             adminWeb -> gateway "POST /v1/imports"
             gateway -> geodata "Writes import_run and ops.job in one transaction"
             geodata -> objectStorage "The worker claims the job and streams the object"
-            geodata -> geoDb "Stages candidates, validates geometry in PostGIS, scores conflation with the weights the category's row gives"
+            geodata -> geoDb "Stages candidates; validates and scores them"
             administrator -> adminWeb "Tunes the weights for a category, or for one programme"
-            adminWeb -> gateway "PUT /v1/admin/conflation-weights/{categoryCode}"
+            adminWeb -> gateway "PUT …/conflation-weights/{code}"
             gateway -> geodata "Validates the weights sum to 1 and the category exists"
             administrator -> adminWeb "Reviews candidates and decides each proposed match"
-            adminWeb -> gateway "POST /v1/imports/{id}/publish"
+            adminWeb -> gateway "POST …/imports/{id}/publish"
             gateway -> geodata "Queues promotion of at most 300 candidates"
             geodata -> geoDb "Promotes in one transaction: entities, provenance, outbox"
+            autolayout lr
         }
 
         // A place written by hand, corrected, and published.
@@ -254,16 +255,17 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             administrator -> adminWeb "Writes a place that no source file carries"
             adminWeb -> gateway "POST /v1/entities"
             gateway -> geodata "Checks geodata.import and the programme's geometry policy"
-            geodata -> geoDb "Writes the entity in draft with kind=manual provenance and an audit row"
+            geodata -> geoDb "Writes the entity in draft, provenance, audit"
             administrator -> adminWeb "Corrects a coordinate"
-            adminWeb -> gateway "PATCH /v1/entities/{id} with the revision it read"
+            adminWeb -> gateway "PATCH …/entities/{id} with the revision"
             gateway -> geodata "A stale revision is refused"
-            geodata -> geoDb "revision + 1, entity_review, and an audit row with before and after"
+            geodata -> geoDb "revision + 1, entity_review, audit row"
             administrator -> adminWeb "Publishes it"
-            adminWeb -> gateway "POST /v1/entities/{id}/publish"
+            adminWeb -> gateway "POST …/entities/{id}/publish"
             gateway -> geodata "Checks geodata.review and re-checks the geometry policy"
             geodata -> geoDb "Sets published_at and enqueues entity.published.v1"
-            activity -> core "Pulls geodata.entity.published.v1 and learns the place is activatable"
+            activity -> core "Pulls entity.published.v1; the place is activatable"
+            autolayout lr
         }
 
         // Registration and activation, end to end.
@@ -274,23 +276,25 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             core -> coreDb "Commits account, token and notification in one transaction"
             core -> smtp "Sends account-verify.v1 with a single-use link"
             participant -> participantWeb "Clicks the link in the mail"
-            participantWeb -> gateway "POST /v1/auth/verify-email with the token from the link"
+            participantWeb -> gateway "POST /v1/auth/verify-email"
             gateway -> core "Redeems the token: purpose and address checked, marked used"
             core -> coreDb "account.status becomes active, session issued"
             core -> smtp "Sends account-welcome.v1"
+            autolayout lr
         }
 
         // A callsign claim is reviewed. The decision is attributed, and the reason is what
         // the participant is told.
         dynamic myota "CallsignReview" "Support reviews a callsign claim." {
             administrator -> adminWeb "Opens the Participants section"
-            adminWeb -> gateway "GET /v1/admin/identity/participants/{id}"
+            adminWeb -> gateway "GET …/identity/participants/{id}"
             gateway -> core "Reads the account, its callsigns and their evidence"
             core -> coreDb "Reads account, callsign, callsign_evidence"
             administrator -> adminWeb "Records a decision, with a reason"
             adminWeb -> gateway "POST …/callsigns/{cid}/verify or /reject"
-            gateway -> core "Checks identity.participants.manage, updates the callsign and its evidence"
+            gateway -> core "Checks the scope; updates the callsign"
             core -> coreDb "Writes lifecycle_status, decided_by, decided_at, decision_note"
+            autolayout lr
         }
 
         // A programme becomes live. The event is the only way the services that accept
@@ -305,23 +309,24 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             adminWeb -> gateway "GET /v1/admin/programme-rules"
             gateway -> core "Serves the rule catalogue: ids, parameters, bounds, exclusions"
             administrator -> adminWeb "Corrects a draft's rules"
-            adminWeb -> gateway "PATCH /v1/admin/programmes/{id}/policy-drafts/{draftId}"
+            adminWeb -> gateway "PATCH …/policy-drafts/{draftId}"
             gateway -> core "Checks programmes.manage and freshness"
-            core -> coreDb "Rewrites rules while status=draft; a submitted draft refuses the write"
+            core -> coreDb "Rewrites a draft; a submitted one refuses"
             administrator -> adminWeb "Publishes the programme"
-            adminWeb -> gateway "POST /v1/admin/programmes/{id}/publish"
+            adminWeb -> gateway "POST …/programmes/{id}/publish"
             gateway -> core "Checks programmes.manage and freshness"
-            core -> coreDb "Sets status=active, writes the outbox event in the same transaction"
+            core -> coreDb "status=active and the outbox event"
             geodata -> core "Pulls core.programme.published.v1 on its next cycle"
             activity -> core "Pulls core.programme.published.v1 on its next cycle"
             administrator -> adminWeb "Publishes a new policy version"
-            adminWeb -> gateway "POST /v1/admin/programmes/{id}/policy-drafts/{draftId}/publish"
+            adminWeb -> gateway "POST …/policy-drafts/{draftId}/publish"
             gateway -> core "Checks programmes.manage and freshness"
-            core -> coreDb "Adds revision 1, the immutable version and the outbox event in one transaction"
-            geodata -> core "Pulls core.programme.updated.v1 and replaces the categories it cached"
+            core -> coreDb "Writes the immutable version and the event"
+            geodata -> core "Pulls programme.updated.v1; re-caches categories"
             activity -> core "Pulls core.programme.updated.v1 and replaces the rules it cached"
-            adminWeb -> gateway "GET /v1/admin/programmes/{id}/policy-versions"
+            adminWeb -> gateway "GET …/programmes/{id}/policy-versions"
             gateway -> core "Serves the immutable history, newest first"
+            autolayout lr
         }
 
         // An administrator signs in. The password buys a challenge; only a second
@@ -330,23 +335,25 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
         dynamic myota "AdminSignIn" "An administrator signs in with a password and a TOTP code." {
             administrator -> adminWeb "Enters address and password"
             adminWeb -> gateway "POST /v1/admin/auth/login"
-            gateway -> core "Verifies the password, finds a confirmed factor, issues a challenge"
+            gateway -> core "Checks the password; issues a challenge"
             core -> coreDb "Writes mfa_challenge, the failed-attempt count, the audit row"
             administrator -> adminWeb "Enters the six-digit code"
             adminWeb -> gateway "POST /v1/admin/auth/mfa/challenge"
             gateway -> core "Consumes the challenge and creates the session"
             core -> coreDb "Commits auth_session with audience=admin and the access token id"
-            adminWeb -> gateway "Stores no token; the browser holds the __Host-myota_admin_sid cookie"
+            adminWeb -> gateway "Stores no token; the cookie is the credential"
             administrator -> adminWeb "Lands on the console with an administrator session"
+            autolayout lr
         }
 
         // One service asking whether an account may do something.
         dynamic myota "AuthorizeDecision" "geodata asks core whether an account may review an entity." {
             geodata -> core "POST /internal/token with its own credential"
-            core -> coreDb "Compares the credential and records nothing: the token is stateless"
+            core -> coreDb "Compares the credential; the token is stateless"
             geodata -> core "POST /internal/authorize with the account, scope and programme"
             core -> coreDb "Re-reads the open grants and the session"
-            core -> geodata "200 {allowed, effectiveScopes} — a refusal is an answer, not an error"
+            core -> geodata "200 allowed/effectiveScopes, or allowed=false"
+            autolayout lr
         }
 
         // The messaging path, to make the absence of a broker explicit.
@@ -354,6 +361,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             core -> coreDb "Writes the fact to ops.outbox_event in the domain transaction"
             activity -> core "Pulls GET /internal/events?after=<seq>"
             activity -> activityDb "Inserts an idempotent ops.job and advances the cursor"
+            autolayout lr
         }
 
         // A participant proposes a place, and an administrator's decision is what creates it.
@@ -361,49 +369,71 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             participant -> participantWeb "Finds a summit the catalogue does not have"
             participantWeb -> gateway "POST /v1/proposals"
             gateway -> geodata "Validates the geometry against the programme's accepted types"
-            geodata -> core "Asks whether the account may propose, and reads the programme's default entity type"
+            geodata -> core "Checks the scope and reads the programme"
             geodata -> geoDb "Writes the proposal in open; nothing in entity changes"
             administrator -> adminWeb "Opens the review queue"
             adminWeb -> gateway "GET /v1/admin/proposals"
             gateway -> geodata "Serves the queue, oldest first"
             administrator -> adminWeb "Approves it"
-            adminWeb -> gateway "POST /v1/admin/proposals/{id}/approve"
+            adminWeb -> gateway "POST …/proposals/{id}/approve"
             gateway -> geodata "Checks geodata.review for that programme"
-            geodata -> geoDb "One transaction: the entity in draft, its provenance, and the decision"
+            geodata -> geoDb "One transaction: entity, provenance, decision"
+            autolayout lr
         }
 
         // A wrong contact after the activation closed: a request, a decision, and an evaluation.
         dynamic myota "QsoCorrection" "A participant requests a correction to a closed contact; a reviewer decides it." {
             participant -> participantWeb "Notices the logged band is wrong"
-            participantWeb -> gateway "POST /v1/qsos/{id}/corrections"
+            participantWeb -> gateway "POST …/qsos/{id}/corrections"
             gateway -> activity "Refuses it while the activation is open, naming the direct edit"
-            activity -> activityDb "Writes qso_correction in requested, with the changes and the reason"
+            activity -> activityDb "Writes qso_correction in requested"
             administrator -> adminWeb "Opens the correction queue"
             adminWeb -> gateway "GET /v1/admin/qso-corrections"
-            gateway -> activity "Checks activity.review with core, then serves the queue oldest first"
+            gateway -> activity "Checks activity.review; serves the queue oldest first"
             administrator -> adminWeb "Approves it, with a note"
-            adminWeb -> gateway "POST /v1/admin/qso-corrections/{id}/approve"
+            adminWeb -> gateway "POST …/qso-corrections/{id}/approve"
             gateway -> activity "Checks activity.review"
-            activity -> activityDb "One transaction: the contact, the decision, and the evaluation job"
+            activity -> activityDb "One transaction: contact, decision, job"
             activity -> activityDb "The worker evaluates and sets award_progress.satisfied"
+            autolayout lr
         }
 
         // A role change and what it invalidates.
         dynamic myota "RoleChange" "An administrator grants a role, and the consumer learns." {
             administrator -> adminWeb "Grants a role from the Admins section"
-            adminWeb -> gateway "POST /v1/admin/auth/reauth — password and code, because the session must be fresh"
+            adminWeb -> gateway "POST /v1/admin/auth/reauth (both factors)"
             gateway -> core "Records fresh_until on the session"
-            adminWeb -> gateway "POST /v1/admin/identity/admins/{id}/roles"
+            adminWeb -> gateway "POST …/admins/{id}/roles"
             gateway -> core "Forwards with the administrator session"
-            core -> coreDb "Checks the conferred scopes ⊆ actor_scopes, writes account_role (with its narrowing) and the outbox event"
+            core -> coreDb "Checks the scopes and writes the grant"
             geodata -> core "Pulls the role-changed event on its next cycle"
             geodata -> core "Asks again; the cached decision is no longer used"
-        }
-
-        deployment myota "Local K3s" "LocalK3s" "Deployment on the local K3s cluster." {
-            include *
             autolayout lr
         }
+
+        // Two views, not one. `include *` over twelve instances derives an edge for every pair
+        // of instances whose containers relate — a single service relationship becomes a dozen
+        // lines, and the picture is unreadable however it is laid out.
+        deployment myota "Local K3s" "Deployment" "The request path: ingress, services, databases." {
+            include "element.tag==Ingress"
+            include "element.tag==Pooler"
+            include gatewayIn
+            include adminWebIn
+            include participantWebIn
+            include coreIn
+            include geodataIn
+            include activityIn
+            include coreDbIn
+            include geoDbIn
+            include activityDbIn
+            autolayout lr
+        }
+
+        // No separate view of the background workloads. Every instance pair inherits an edge
+        // from its containers' relationships, so eight background instances of three services
+        // produce an unreadable web however it is laid out — measured, not assumed. The twelve
+        // workloads, their modes and their replica counts are in `scaling.md`, and the
+        // Deployment view above is the request path.
 
         styles {
             element "Person" {
