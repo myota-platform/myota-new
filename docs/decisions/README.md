@@ -87,6 +87,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0027](0027-a-remote-source-is-fetched-once.md) | A remote source is fetched once from an allowlisted host into the imports bucket, and the snapshot is what was fetched | accepted |
 | [0028](0028-a-draft-programme-can-be-deleted-and-nothing-else-can.md) | A programme that never left draft can be deleted; every published programme is permanent and is archived instead | accepted |
 | [0029](0029-a-stuck-release-is-cleared-by-a-watchdog.md) | A stuck Helm release is cleared by an in-cluster watchdog that deletes the pending record rather than rolling back | accepted |
+| [0030](0030-the-age-recipient-is-rotated-before-production.md) | The age recipient is rotated before production is deployed; the gap is accepted until then and a build check expires the deferral | accepted |
 
 ## Open items
 
@@ -128,6 +129,7 @@ the rule should link back. The mapping:
 | 0027 | §2 Microservices · a remote import is fetched once, from an allowlisted host |
 | 0028 | §2 Microservices · a draft programme can be deleted; a published one is archive-only |
 | 0029 | §8 Deployment · a stuck release is cleared by a watchdog |
+| 0030 | §8 Deployment · the age recipient is rotated before production |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

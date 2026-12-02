@@ -514,10 +514,27 @@ specific binary; otherwise an already-downloaded build is discovered.
   `secrets/` path is packaged; `.dockerignore` keeps `deploy/` out of the image build context.
   Thirteen chart versions (0.1.0–0.11.1) shipped the SOPS ciphertexts to a public registry before
   that — all deleted from GHCR on 2026-12-02 and verified unpullable (X20). **Deletion is not
-  recall**: a copy pulled earlier still exists, so the age recipient is being rotated (**X32,
-  #69**). Do not re-publish a chart or image that contains `deploy/myota/secrets/`, do not
+  recall**: a copy pulled earlier still exists, so the age recipient must be rotated (**X32,
+  #69**) — deferred until production, and enforced there by the next rule. Do not re-publish a
+  chart or image that contains `deploy/myota/secrets/`, do not
   downgrade `.helmignore`, and treat "it is encrypted" as a reason to be careful rather than a
   reason to be relaxed.
+- **The leaked age recipient is rotated before production is deployed**
+  ([ADR-0030](docs/decisions/0030-the-age-recipient-is-rotated-before-production.md)).
+  Thirteen public chart versions shipped `deploy/myota/secrets/` and were deleted from GHCR on
+  2026-12-02 (X20) — deletion removes the retrieval path, not the copies. The rotation was
+  **deferred by the operator** because the identity is held off this host and the recipient is
+  shared with `infra`, `bminfo` and `spainip-k3s`; it is accepted until production exists and
+  **must be complete before `deploy/fleet/myota/values.yaml` is added**.
+  `tools/check_secret_rotation_gate.py` runs in `make checks-static` and fails the build the moment
+  a production bundle appears while `deploy/.sops.yaml` still names
+  `age1cvpkdlz…` — the recipient that was inside versions 0.1.0–0.11.1. Do not delete that check
+  to unblock a production bundle: it is the whole difference between a decision and an omission.
+  X32 (#69) stays open until the rotation is done and the old identity destroyed; the operator
+  act that no check can see — destroying the key after the soak — is recorded in
+  `docs/architecture/secrets-and-config.md`. Deferring nothing else: `.helmignore`, the
+  `carries no secrets` packaging step, the `.dockerignore` exclusion of `deploy/` and the gitleaks
+  job stay exactly as they are.
 - **The records bucket is backed up before production may issue a certificate**
   ([ADR-0020](docs/decisions/0020-backups-are-deferred-until-production.md)).
   `myota-prod-records` holds objects that cannot be regenerated — a certificate the

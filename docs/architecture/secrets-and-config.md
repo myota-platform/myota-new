@@ -209,8 +209,42 @@ it. What was done, and what it means:
   `.github/workflows/deploy.yml` are what keep it that way.
 - **Deletion is not recall.** Anyone who pulled those charts before the deletion — a CI runner,
   a workstation, GHCR's own garbage-collection window — still holds the ciphertexts. They are
-  useless only to whoever does not have the age identity, so **the age recipient is still worth
-  rotating**, which is X32 (#69). It is cheap now and expensive after production exists.
+  useless only to whoever does not have the age identity, so **the age recipient must be
+  rotated**, which is X32 (#69). It is cheap now and expensive after production exists.
+- **The rotation is deferred, by decision, until just before production** (ADR-0030). Two facts
+  forced the deferral rather than a preference:
+  - the private half of `age1cvpkdlz…` is not on this host — `~/.config/sops/age/` does not exist
+    and `sops -d` fails — so no tool here can re-wrap the files;
+  - the recipient is the cluster's shared identity, also used by `infra`, `bminfo` and
+    `spainip-k3s`, so rotating it is a cross-repository act, not a myota edit.
+  The risk the deferral accepts, stated in full: a copy of a deleted chart **and** the age key.
+  Neither has been shown to leak. `tools/check_secret_rotation_gate.py` in `make checks-static`
+  fails the build the moment `deploy/fleet/myota/values.yaml` exists while `.sops.yaml` still names
+  the leaked recipient, so the deferral expires on its own rather than on someone's memory.
+
+### Rotating the recipient, when it is time
+
+```sh
+# 1. on the operator host — the private half never touches this repository
+age-keygen -o ~/.config/sops/age/myota-2026.txt          # prints the new age1… recipient
+
+# 2. name it in the policy, replacing the old one everywhere it appears
+$EDITOR deploy/.sops.yaml
+
+# 3. re-wrap each file's data key; values are never written to disk in the clear
+sops updatekeys -y deploy/myota/secrets/*.sops.yaml
+
+# 4. re-apply to both namespaces so the cluster holds values the operator can still produce
+for f in deploy/myota/secrets/*.sops.yaml; do
+  sops -d "$f" | kubectl -n myota-test apply -f -
+done
+
+# 5. after a soak (about a week), destroy the old identity offline and record the date below
+```
+
+Record here, when it happens: **rotation completed YYYY-MM-DD; old identity destroyed
+YYYY-MM-DD; soak ended YYYY-MM-DD.** Until this line carries dates, X32 is open and the gate is
+what keeps the deferral from becoming permanent.
 - **`.dockerignore` now excludes `deploy/`.** The images never contained the secrets — no
   Dockerfile copies from that tree — but the build context is uploaded to the builder on every
   build, and that was another place they did not need to go.
