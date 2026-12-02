@@ -32,10 +32,6 @@ core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what th
 
 ## activity
 
-activity GET /v1/admin/award-requests # A20 · decision pending: ADR-0018 issues on satisfaction, so approve/reject are states nothing writes
-activity POST /v1/admin/award-requests/{}/approve # A20 · decision pending — remove the operation or make `requested` reachable
-activity POST /v1/admin/award-requests/{}/issue # A20 · same
-activity POST /v1/admin/award-requests/{}/reject # A20 · same
 activity POST /v1/activations/{}/log-imports # X17 · the ADIF upload that issue already owns
 activity GET /v1/activations/{}/log-imports # X17 · and its listing
 activity GET /v1/log-imports/{} # X17 · and the import's state

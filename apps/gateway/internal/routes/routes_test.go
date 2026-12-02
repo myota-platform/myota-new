@@ -15,7 +15,9 @@ func TestLookupFindsTheOwningPrefix(t *testing.T) {
 		{"/v1/entities/", "geodata", true},
 		{"/v1/activations/1b2d4e60/qsos", "activity", true},
 		{"/v1/admin/identity/participants", "core", true},
-		{"/v1/admin/award-requests/4a9c/approve", "activity", true},
+		// The award-request administration surface is gone (ADR-0036), and a gateway that
+		// still routed it would proxy a path no service serves — a 502 instead of a 404.
+		{"/v1/admin/award-requests/4a9c/approve", "", false},
 		{"/v1/admin/sources/1c5e/timeline", "geodata", true},
 		// Not a prefix the contract declares: never proxied, never guessed.
 		{"/v1/unknown", "", false},
@@ -41,15 +43,30 @@ func TestLookupFindsTheOwningPrefix(t *testing.T) {
 	}
 }
 
-func TestLookupPrefersTheLongestPrefix(t *testing.T) {
-	// Verified against the generated table rather than a hand-built one, so the test
-	// fails if generation ever emits a shadowing order.
-	route, ok := Lookup("/v1/admin/award-requests/x")
-	if !ok {
-		t.Fatal("no route for /v1/admin/award-requests/x")
+func TestNoPrefixShadowsAnother(t *testing.T) {
+	// The property "the longest matching prefix wins" is worth holding, and it used to be
+	// tested with `/v1/admin/award-requests/x` — a prefix that is gone (ADR-0036). The
+	// stronger form is asserted against the generated table instead: **no prefix is a prefix
+	// of another**, so nothing can be shadowed and `Lookup` cannot depend on table order.
+	//
+	// It becomes false the moment somebody adds a catch-all such as `/v1/admin/`, which is
+	// exactly the mistake this catches.
+	for _, outer := range Table {
+		for _, inner := range Table {
+			if outer.Prefix == inner.Prefix {
+				continue
+			}
+			if len(outer.Prefix) < len(inner.Prefix) && inner.Prefix[:len(outer.Prefix)] == outer.Prefix {
+				t.Errorf("%q shadows %q; a prefix must not be a prefix of another",
+					outer.Prefix, inner.Prefix)
+			}
+		}
 	}
-	if route.Prefix != "/v1/admin/award-requests/" {
-		t.Errorf("matched %q, want the longest matching prefix", route.Prefix)
+
+	// And the removal itself: the award-request administration surface must not be routed,
+	// because `activity` no longer serves it.
+	if _, ok := Lookup("/v1/admin/award-requests/x"); ok {
+		t.Errorf("/v1/admin/award-requests/ is routed; awards are issued without a gate (ADR-0036)")
 	}
 }
 

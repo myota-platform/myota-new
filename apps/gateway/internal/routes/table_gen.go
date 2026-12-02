@@ -12,7 +12,6 @@ package routes
 var Table = []Route{
 	{Prefix: "/v1/activations/", Upstream: "activity", Audience: AudienceOpen},
 	{Prefix: "/v1/admin/auth/", Upstream: "core", TokenFree: []string{"/v1/admin/auth/login", "/v1/admin/auth/mfa/challenge"}, Audience: AudienceAdmin},
-	{Prefix: "/v1/admin/award-requests/", Upstream: "activity", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/awards/", Upstream: "activity", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/catalogue/", Upstream: "geodata", Audience: AudienceAdmin},
 	{Prefix: "/v1/admin/categories/", Upstream: "core", Audience: AudienceAdmin},

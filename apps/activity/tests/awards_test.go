@@ -146,6 +146,74 @@ func TestAnAwardWithAnUnmetConditionCannotBeRequested(t *testing.T) {
 	}
 }
 
+func TestAnAwardIsIssuedWithNoHumanInThePath(t *testing.T) {
+	// The decision ADR-0036 records: an award is issued on evidence, and there is no
+	// administration surface to approve, reject or issue one by hand. What that means in
+	// practice is two facts this test holds at once:
+	//
+	//   - the participant's claim *is* the issuance (no `requested` state, no queue); and
+	//   - the four `/v1/admin/award-requests*` routes answer as routes that do not exist.
+	//
+	// If somebody ever adds a gate, the first assertion fails; if somebody re-adds the
+	// surface without changing the policy, the second does.
+	h := newHarness(t)
+	account := uuid.New()
+	h.core.verify(account, "EA7KLK")
+	place := h.newPlace(t)
+	definition := h.define(t, place.ProgrammeID, "explorer-direct", explorerRules)
+	h.logAnActivation(t, account, place, 1)
+	participant := h.token(t, account, session.AudienceParticipant)
+	awardID := definition["id"].(string)
+
+	status, issuance := h.do(t, "POST", "/v1/awards/"+awardID+"/requests", participant, map[string]any{})
+	if status != http.StatusCreated {
+		t.Fatalf("a satisfied award must be issued on the claim: %d %v", status, issuance)
+	}
+	// The body is the issuance — not a request awaiting somebody.
+	if issuance["issuedAt"] == nil {
+		t.Fatalf("the response must be the issuance: %v", issuance)
+	}
+	if _, waiting := issuance["status"]; waiting {
+		t.Fatalf("nothing about an issuance has a waiting status: %v", issuance)
+	}
+
+	// The row that recorded it is already `issued`, and no `requested` row exists.
+	var (
+		issued    int
+		requested int
+	)
+	if err := h.pool.QueryRow(context.Background(),
+		`SELECT count(*) FILTER (WHERE status = 'issued'),
+		        count(*) FILTER (WHERE status = 'requested')
+		   FROM award_request WHERE account_id = $1`, account,
+	).Scan(&issued, &requested); err != nil {
+		t.Fatalf("reading the award request rows: %v", err)
+	}
+	if issued != 1 || requested != 0 {
+		t.Fatalf("one issued row and no waiting one; got issued=%d requested=%d", issued, requested)
+	}
+
+	// The administration surface does not exist. A reviewer's token, holding every scope the
+	// platform has, still gets "no route".
+	admin := uuid.New()
+	for _, scope := range []string{"awards.manage", "activity.review", "audit.read"} {
+		h.core.grant(admin, scope)
+	}
+	adminToken := h.token(t, admin, session.AudienceAdmin)
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/v1/admin/award-requests"},
+		{"POST", "/v1/admin/award-requests/" + uuid.NewString() + "/approve"},
+		{"POST", "/v1/admin/award-requests/" + uuid.NewString() + "/issue"},
+		{"POST", "/v1/admin/award-requests/" + uuid.NewString() + "/reject"},
+	} {
+		status, _ := h.do(t, route.method, route.path, adminToken, nil)
+		if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s is served (%d); awards are issued without a gate (ADR-0036)",
+				route.method, route.path, status)
+		}
+	}
+}
+
 func TestASatisfiedAwardIsIssuedWithACertificateThatExpires(t *testing.T) {
 	h := newHarness(t)
 	account := uuid.New()

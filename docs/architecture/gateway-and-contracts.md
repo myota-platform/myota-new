@@ -62,17 +62,22 @@ routing table derivable from the contract instead of maintained beside it:
 $ python3 tools/compose_contracts.py --routes
 /v1/activations/                   activity
 /v1/admin/auth/                    core
-/v1/admin/award-requests/          activity
 /v1/admin/awards/                  activity
+/v1/admin/catalogue/               geodata
+/v1/admin/categories/              core
+/v1/admin/conflation-weights/      geodata
 /v1/admin/email-suppressions/      core
 /v1/admin/identity/                core
 /v1/admin/notifications/           core
+/v1/admin/operations/              core
+/v1/admin/programme-rules/         core
 /v1/admin/programmes/              core
 /v1/admin/proposals/               geodata
 /v1/admin/qso-corrections/         activity
 /v1/admin/sources/                 geodata
 /v1/auth/                          core
 /v1/awards/                        activity
+/v1/categories/                    core
 /v1/entities/                      geodata
 /v1/imports/                       geodata
 /v1/log-imports/                   activity

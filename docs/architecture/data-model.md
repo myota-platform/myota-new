@@ -247,7 +247,7 @@ reads the denormalised name/elevation captured at activation start.
 | Table | Key columns | Notes |
 | --- | --- | --- |
 | `award_definition` | `id`, `programme_id`, `code`, `name`, `rules jsonb`, `status`, `version` | `rules` is the condition tree. |
-| `award_request` | `id`, `award_id`, `account_id → ext:core`, `status`, `submitted_at`, `decided_at` | |
+| `award_request` | `id`, `award_id`, `account_id → ext:core`, `status`, `note`, `submitted_at`, `decided_at`, `decision_note` | `status ∈ (requested, approved, rejected, issued)` in the `CHECK`, but **only `issued` is ever written** (ADR-0036): `activity` issues the moment the conditions are satisfied, so the three waiting states are unreachable and there is no administration surface — no `approve`, `reject` or `issue`, and no queue. The row is the record of *why* an issuance happened — the note the participant gave and the moment the conditions were met — not a work item waiting for a person. Do not make `requested` reachable: a human gate on arithmetic is the thing this design removed. |
 | `award_progress` | `award_id`, `account_id`, `satisfied`, `progress jsonb`, `evaluated_at` | Materialised evaluation. |
 | `award_issuance` | `id`, `award_id`, `account_id`, `issued_at`, `certificate_key` | Certificate held in S3. |
 

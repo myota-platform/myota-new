@@ -129,6 +129,16 @@ most important rule in this repository.
   issues immediately, because "approved" and "satisfied" are the same fact
   ([ADR-0018](docs/decisions/0018-awards-are-computed-from-the-log.md)). The certificate is an
   SVG in the records bucket, reachable only through a short-lived presigned URL.
+- **There is no award-request queue, and no operation that approves, issues or rejects one**
+  ([ADR-0036](docs/decisions/0036-an-award-is-issued-on-evidence-and-there-is-no-queue.md)). The
+  four `/v1/admin/award-requests*` operations were declared, never routed, and **removed**:
+  `award_request` has one writer, which writes `status = 'issued'` the moment the conditions are
+  met, so `requested`, `approved` and `rejected` are unreachable and a queue over them would be
+  provably always empty. `POST /v1/awards/{awardId}/requests` is a **claim**, and its `201` body is
+  the `AwardIssuance` — not a request awaiting a decision. Do not add an approver: the evidence is
+  the activation log, and a person in that path would be approving arithmetic. A programme that
+  needs a manual gate is a new state in `award_request` and a new ADR that argues against this one,
+  not a route.
 - **Attribution is checked, not assumed.** An activation is written only after `core` says the
   caller holds the callsign, verified (`POST /internal/callsigns/verify`). That endpoint is a
   *fact*, not a decision: participants hold no roles, so `/internal/authorize` cannot answer

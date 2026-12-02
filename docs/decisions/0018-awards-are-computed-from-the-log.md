@@ -40,6 +40,11 @@ satisfied request issues immediately; the certificate is an SVG in the records b
   over the participant's own log; "approved" and "satisfied" are the same fact, and a human in
   that path would be approving arithmetic. `award_request` is still written, with
   `status = 'issued'` and the decision note, because it is the record of the ask.
+  **Carried to its conclusion in ADR-0036:** the four `/v1/admin/award-requests*` operations —
+  list, approve, issue, reject — were declared and never routed, and they were **removed**
+  rather than implemented. A queue over states nothing writes would be provably always empty;
+  `requested`, `approved` and `rejected` stay in the table's `CHECK` as history and are
+  documented as unreachable.
 - **The certificate is an SVG in the records bucket**, keyed `awards/<account>/<issuance>-<random>.svg`,
   and downloaded through a presigned GET valid for ten minutes. SVG rather than PDF: no font to
   embed, no generator library, printable, and reviewable as text. Every interpolated value is

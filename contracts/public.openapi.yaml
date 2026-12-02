@@ -7392,9 +7392,11 @@ paths:
   /v1/awards/{awardId}/requests:
     post:
       operationId: activity.awards.request
-      summary: Request an award
-      description: Only for an award whose progress is satisfied. Requesting an award that is not yet earned is refused rather
-        than queued — a queue of impossible requests is a support burden nobody asked for.
+      summary: Claim an award
+      description: 'Issued immediately when the award''s conditions are met, and refused when they are not. There is no waiting
+        state and no approver: the conditions are a computation over the participant''s own log, so "approved" and "satisfied"
+        are the same fact (ADR-0018, ADR-0036). The response is the issuance, not a request — the contact is with the certificate,
+        and a second call for the same award is a `409`.'
       tags:
       - awards
       security:
@@ -7418,17 +7420,17 @@ paths:
               note: Completed across the 2026 season.
       responses:
         '201':
-          description: The request, awaiting a decision.
+          description: The award, issued.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AwardRequest'
+                $ref: '#/components/schemas/AwardIssuance'
               example:
                 id: 4a9c2e61-8b3d-4f75-9a0c-1e5d7b2f9a83
                 awardId: 7e3b9a14-5c8d-4f02-8b61-2a9e4d7f0c35
-                status: requested
-                submittedAt: '2026-11-27T14:30:00Z'
-                decidedAt: null
+                awardName: Explorer
+                issuedAt: '2026-11-27T14:30:02Z'
+                certificateUrl: https://silo-api.spainip.es/myota-test-records/certificates/4a9c2e61-8b3d-4f75-9a0c-1e5d7b2f9a83?X-Amz-Expires=300
         '400':
           $ref: '#/components/responses/ProblemBadRequest'
         '401':
@@ -7617,194 +7619,6 @@ paths:
                     type: distinct_entities
         '400':
           $ref: '#/components/responses/ProblemBadRequest'
-        '401':
-          $ref: '#/components/responses/ProblemUnauthorized'
-        '403':
-          $ref: '#/components/responses/ProblemForbidden'
-        '404':
-          $ref: '#/components/responses/ProblemNotFound'
-        '409':
-          $ref: '#/components/responses/ProblemConflict'
-        '422':
-          $ref: '#/components/responses/ProblemUnprocessable'
-  /v1/admin/award-requests:
-    get:
-      operationId: activity.adminAwards.listRequests
-      summary: List award requests
-      description: Scope `awards.manage`. Oldest first, because the queue is the work.
-      tags:
-      - awards
-      security:
-      - adminBearer: []
-      - adminSession: []
-      parameters:
-      - $ref: '#/components/parameters/Cursor'
-      - $ref: '#/components/parameters/Limit'
-      - name: status
-        in: query
-        required: false
-        schema:
-          type: string
-          enum:
-          - requested
-          - approved
-          - rejected
-          - issued
-          default: requested
-      - name: awardId
-        in: query
-        required: false
-        schema:
-          type: string
-          format: uuid
-      responses:
-        '200':
-          description: One page of award requests.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwardRequestPage'
-              example:
-                items:
-                - id: 4a9c2e61-8b3d-4f75-9a0c-1e5d7b2f9a83
-                  awardId: 7e3b9a14-5c8d-4f02-8b61-2a9e4d7f0c35
-                  accountId: 44a1b7c2-0d3e-4f51-9a86-2c7d1e5f0a93
-                  status: requested
-                  submittedAt: '2026-11-27T14:30:00Z'
-                  decidedAt: null
-                nextCursor: null
-        '401':
-          $ref: '#/components/responses/ProblemUnauthorized'
-        '403':
-          $ref: '#/components/responses/ProblemForbidden'
-  /v1/admin/award-requests/{requestId}/approve:
-    post:
-      operationId: activity.adminAwards.approveRequest
-      summary: Approve an award request
-      tags:
-      - awards
-      security:
-      - adminBearer: []
-      - adminSession: []
-      x-idempotency: not-applicable
-      x-idempotency-reason: A decided request cannot be decided again.
-      parameters:
-      - name: requestId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Decision'
-            example:
-              note: Verified against the activation log.
-      responses:
-        '200':
-          description: The approved request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwardRequest'
-              example:
-                id: 4a9c2e61-8b3d-4f75-9a0c-1e5d7b2f9a83
-                awardId: 7e3b9a14-5c8d-4f02-8b61-2a9e4d7f0c35
-                status: approved
-                submittedAt: '2026-11-27T14:30:00Z'
-                decidedAt: '2026-11-27T14:40:00Z'
-        '401':
-          $ref: '#/components/responses/ProblemUnauthorized'
-        '403':
-          $ref: '#/components/responses/ProblemForbidden'
-        '404':
-          $ref: '#/components/responses/ProblemNotFound'
-        '409':
-          $ref: '#/components/responses/ProblemConflict'
-  /v1/admin/award-requests/{requestId}/reject:
-    post:
-      operationId: activity.adminAwards.rejectRequest
-      summary: Reject an award request
-      tags:
-      - awards
-      security:
-      - adminBearer: []
-      - adminSession: []
-      x-idempotency: not-applicable
-      x-idempotency-reason: A decided request cannot be decided again.
-      parameters:
-      - name: requestId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Decision'
-            example:
-              note: Three of the claimed entities were retired before the activations.
-      responses:
-        '200':
-          description: The rejected request.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwardRequest'
-              example:
-                id: 4a9c2e61-8b3d-4f75-9a0c-1e5d7b2f9a83
-                awardId: 7e3b9a14-5c8d-4f02-8b61-2a9e4d7f0c35
-                status: rejected
-                submittedAt: '2026-11-27T14:30:00Z'
-                decidedAt: '2026-11-27T14:42:00Z'
-        '400':
-          $ref: '#/components/responses/ProblemBadRequest'
-        '401':
-          $ref: '#/components/responses/ProblemUnauthorized'
-        '403':
-          $ref: '#/components/responses/ProblemForbidden'
-        '404':
-          $ref: '#/components/responses/ProblemNotFound'
-        '409':
-          $ref: '#/components/responses/ProblemConflict'
-  /v1/admin/award-requests/{requestId}/issue:
-    post:
-      operationId: activity.adminAwards.issue
-      summary: Issue an approved award
-      description: Generates the certificate into object storage and records the issuance. Publishes `activity.award.issued.v1`,
-        which is how `core` learns to send the notification — `activity` does not send mail.
-      tags:
-      - awards
-      security:
-      - adminBearer: []
-      - adminSession: []
-      parameters:
-      - name: requestId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - $ref: '#/components/parameters/IdempotencyKey'
-      responses:
-        '201':
-          description: The issuance.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AwardIssuance'
-              example:
-                id: 6d2f8b47-3a1c-4e09-b5d8-9c4e2f7a1b63
-                awardId: 7e3b9a14-5c8d-4f02-8b61-2a9e4d7f0c35
-                awardName: Explorer 25
-                issuedAt: '2026-11-27T14:45:00Z'
-                certificateUrl: https://silo-api.spainip.es/myota-test-records/certificates/6d2f8b47-3a1c-4e09-b5d8-9c4e2f7a1b63?X-Amz-Signature=…
         '401':
           $ref: '#/components/responses/ProblemUnauthorized'
         '403':
@@ -11688,54 +11502,12 @@ components:
         evaluatedAt:
           type: string
           format: date-time
-    AwardRequest:
-      type: object
-      required:
-      - id
-      - awardId
-      - status
-      - submittedAt
-      properties:
-        id:
-          type: string
-          format: uuid
-        awardId:
-          type: string
-          format: uuid
-        accountId:
-          type: string
-          format: uuid
-          description: Present in the administrator view only.
-        status:
-          type: string
-          enum:
-          - requested
-          - approved
-          - rejected
-          - issued
-        submittedAt:
-          type: string
-          format: date-time
-        decidedAt:
-          type:
-          - string
-          - 'null'
-          format: date-time
     AwardRequestCreate:
       type: object
       properties:
         note:
           type: string
           maxLength: 2000
-    AwardRequestPage:
-      allOf:
-      - $ref: '#/components/schemas/CursorPage'
-      - type: object
-        properties:
-          items:
-            type: array
-            items:
-              $ref: '#/components/schemas/AwardRequest'
     AwardIssuance:
       type: object
       required:

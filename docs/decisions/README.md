@@ -93,6 +93,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0033](0033-a-place-can-be-written-corrected-and-published-by-hand.md) | A place can be written, corrected and published by hand; the write needs `geodata.import`, publication needs `geodata.review`, and an attachment lives in the content bucket | accepted |
 | [0034](0034-a-schedule-is-a-row-and-a-tick.md) | A schedule is a row and a tick in the worker, claiming a slot through `ops.job`; only a remote source can be scheduled | accepted |
 | [0035](0035-a-contact-is-corrected-directly-while-open.md) | A contact is corrected directly while its activation is open, by a recorded decision once closed; an approval re-evaluates and never revokes | accepted |
+| [0036](0036-an-award-is-issued-on-evidence-and-there-is-no-queue.md) | An award is issued on evidence; there is no award-request administration surface and no waiting state a person can act on | accepted |
 
 ## Open items
 
@@ -140,6 +141,7 @@ the rule should link back. The mapping:
 | 0033 | §19 An import is staged · a place can be written and published by hand |
 | 0034 | §19 An import is staged · a schedule is a row and a tick |
 | 0035 | §21 The log is evidence · a contact is corrected directly while open |
+| 0036 | §2 Microservices · an award is computed, not approved |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.
