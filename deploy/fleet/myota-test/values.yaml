@@ -140,7 +140,7 @@ images:
   gateway: ghcr.io/myota-platform/myota-new-gateway@sha256:7ffcd17e183a74b527bc1cb6181f585b164de044befdf04d4db1c5be439a9741
   geodata: ghcr.io/myota-platform/myota-new-geodata@sha256:bc060f8f224e17b7be949a09dbf01dbbc1a5c84b761ecb2c606ea172c4472bd7
   participant-web: ghcr.io/myota-platform/myota-new-participant-web@sha256:85065219503e160066681664f47c9e5c486901352113eab8b62eb98a86b950f1
-  structurizr: ghcr.io/myota-platform/myota-new-structurizr@sha256:77a2134c605d12906404b825eb2d076150dbcecf82c3edf790dc1cf06b029049
+  structurizr: ghcr.io/myota-platform/myota-new-structurizr@sha256:365a3c72119cea7610f88c9240896f112a42e20a365b3f37114b32187a68f9f9
   watchdog: ghcr.io/myota-platform/myota-new-watchdog@sha256:5bed0daedf25ba3afe7c10711ff6f924060b7c49f42e3ef8d58494f4fecad971
 
 # The Fleet watchdog (X30, ADR-0029). On here, off in the chart's own defaults: the base
