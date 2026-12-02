@@ -57,6 +57,7 @@ spec:
           ports:
             - name: http
               containerPort: {{ $core.port }}
+          {{- include "myota.core.envFrom" (dict "core" $core) | nindent 10 }}
           env:
             {{- include "myota.core.env" (dict "core" $core) | nindent 12 }}
           # `/internal/healthz` is the contract's liveness operation — the same one the

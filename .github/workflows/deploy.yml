@@ -31,6 +31,7 @@ on:
       - 'deploy/fleet/**'
       - 'tools/check_db_schema.py'
       - 'tools/check_deploy.py'
+      - 'tools/check_smtp.py'
       - 'tools/check_fleet_bundles.py'
       - 'tools/check_backup_gate.py'
       - 'tools/check_secret_rotation_gate.py'
@@ -45,6 +46,7 @@ on:
       - 'deploy/fleet/**'
       - 'tools/check_db_schema.py'
       - 'tools/check_deploy.py'
+      - 'tools/check_smtp.py'
       - 'tools/check_fleet_bundles.py'
       - 'tools/check_backup_gate.py'
       - 'tools/check_secret_rotation_gate.py'
@@ -78,6 +80,13 @@ jobs:
         # Renders rather than reads the templates: a template that looks right and renders
         # wrong is the failure mode Helm exists to have.
         run: python3 tools/check_deploy.py --check
+
+      # The SMTP settings are a ConfigMap and the password is a Secret, and the split is
+      # checked against the rendered chart rather than the values — a template that inlined
+      # the host or templated the password would pass a reading of `values.yaml` and leak a
+      # credential into `helm get values`.
+      - name: the relay's settings are configuration and its password is a secret
+        run: python3 tools/check_smtp.py
 
       - name: bundles pin the chart this repository publishes
         run: python3 tools/check_fleet_bundles.py --check

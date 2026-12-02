@@ -65,6 +65,7 @@ spec:
           image: {{ .Values.images.core }}
           args: ["relay"]
           imagePullPolicy: IfNotPresent
+          {{- include "myota.core.envFrom" (dict "core" $core) | nindent 10 }}
           env:
             {{- include "myota.core.env" (dict "core" $core) | nindent 12 }}
           securityContext:
@@ -241,6 +242,11 @@ spec:
           image: {{ .Values.images.core }}
           args: ["puller"]
           imagePullPolicy: IfNotPresent
+          {{- /* The same SMTP configuration as every other core workload: the puller builds the
+                 whole `Config`, which parses the mail transport, so a password without the
+                 username beside it is a process that refuses to start. `tools/check_smtp.py`
+                 fails when a workload configures mail and does not read the ConfigMap. */}}
+          {{- include "myota.core.envFrom" (dict "core" $core) | nindent 10 }}
           env:
             {{- include "myota.core.env" (dict "core" $core) | nindent 12 }}
             # Where the feed is. The service URL, not the ingress: the pull is inside the

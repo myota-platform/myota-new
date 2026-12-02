@@ -43,8 +43,23 @@ services:
     environment: test
     # Every link in every email is built from this origin.
     publicBaseUrl: https://myota-test.ea7klk.es
+    # A real relay, so a validation email is delivered rather than written to a file.
+    #
+    # `mail.spainip.es` is the mailcow instance this server already runs for `ham-bbs`; the
+    # settings are a ConfigMap (`myota-core-smtp`) and the password is the one key of the
+    # Secret beside it, applied by hand. The sender is that mailbox because mailcow refuses a
+    # `From:` the authenticated account does not own ("Sender address rejected: not owned") —
+    # a `myota@ea7klk.es` mailbox would be the correct sender and is a mailcow-side change,
+    # recorded in X33 (#70).
     mail:
-      transport: maildrop
+      transport: smtp
+      from: bbs@ea7klk.es
+      fromName: MyOTA
+      smtp:
+        host: mail.spainip.es
+        port: 587
+        tls: starttls
+        username: bbs@ea7klk.es
     database:
       # The pooler, never `myota-core-postgres`: the NetworkPolicy is what enforces it
       # and the audit trail is what proves it.

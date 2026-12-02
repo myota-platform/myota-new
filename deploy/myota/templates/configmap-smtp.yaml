@@ -1,0 +1,52 @@
+{{- /*
+The SMTP relay's non-secret configuration, as a ConfigMap.
+
+## Why this is not in the Deployment's `env`
+
+It was: eight `CORE_SMTP_*` values inline, with the username and the password both read from the
+`myota-core-smtp` Secret. Two problems with that, and the operator named the second one:
+
+  * a username is not a credential. It is a mailbox, it appears in the relay's logs, and it can be
+    changed without rotating anything — so it belongs somewhere a diff shows it.
+  * splitting one setting across a Secret and one across the Deployment means a person changing
+    the relay has to edit two objects and remember which is which.
+
+So the settings are here, the password is in the Secret, and the workload reads both.
+
+## The password is a single key
+
+`myota-core-smtp` holds exactly one key, `password`. `tools/check_deploy.py` fails if any
+ConfigMap carries a `CORE_SMTP_PASSWORD`, and `tools/check_smtp.py` fails if the chart renders a
+Secret at all — credentials are applied from `deploy/myota/secrets/…sops.yaml` by hand (ADR-0003),
+never templated.
+
+## An anonymous relay is a supported shape
+
+`services.core.mail.smtp.username` empty means "this relay does not authenticate", which is a
+normal thing for a relay on a private network. The username is then absent from this ConfigMap and
+the password is not referenced at all — rather than the binary's other shape, a username with no
+password, which it refuses at startup.
+*/ -}}
+{{- $mail := .Values.services.core.mail }}
+{{- if eq $mail.transport "smtp" }}
+{{- $smtp := $mail.smtp }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: myota-core-smtp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "myota.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mail
+data:
+  CORE_MAIL_TRANSPORT: {{ $mail.transport | quote }}
+  CORE_MAIL_FROM: {{ $mail.from | quote }}
+  CORE_MAIL_FROM_NAME: {{ $mail.fromName | quote }}
+  CORE_SMTP_HOST: {{ required "services.core.mail.smtp.host is required when the transport is smtp" $smtp.host | quote }}
+  CORE_SMTP_PORT: {{ $smtp.port | quote }}
+  CORE_SMTP_TLS: {{ $smtp.tls | quote }}
+  CORE_SMTP_ALLOW_PLAINTEXT: {{ $smtp.allowPlaintext | default false | quote }}
+  {{- if $smtp.username }}
+  CORE_SMTP_USERNAME: {{ $smtp.username | quote }}
+  {{- end }}
+{{- end }}

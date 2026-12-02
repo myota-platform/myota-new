@@ -60,6 +60,7 @@ spec:
               image: {{ required "images.core is required when services.core.enabled" .Values.images.core }}
               args: ["prune"]
               imagePullPolicy: IfNotPresent
+              {{- include "myota.core.envFrom" (dict "core" $core) | nindent 14 }}
               env:
                 {{- include "myota.core.env" (dict "core" $core) | nindent 16 }}
               securityContext:

@@ -168,6 +168,13 @@ services:
     # Outbound mail. `transport` empty means "no mail": the API still queues notifications
     # and the worker refuses to start, which is a visible misconfiguration rather than
     # messages that silently never leave.
+    #
+    # `smtp` renders a ConfigMap of the settings — host, port, TLS, the sender and the
+    # username — and reads one key, `password`, from the Secret below. Configuration and
+    # credential are separate objects because they change for different reasons: a new relay
+    # is a ConfigMap edit anyone can review, and a rotated password is a secret applied by
+    # hand. `tools/check_smtp.py` fails a chart that puts the password in the ConfigMap or a
+    # setting in the Deployment.
     mail:
       transport: ""
       from: no-reply@myota.local
@@ -175,10 +182,14 @@ services:
       smtp:
         host: ""
         port: 587
+        # `starttls` (587), `implicit` (465) or `none` (a relay on a network we control).
         tls: starttls
-        # Holds `username` and `password`. Applied by hand from a SOPS file (ADR-0003),
-        # never carried in a bundle. Both are optional: a relay on the cluster network may
-        # accept mail without a credential.
+        # The mailbox the relay authenticates as, and the address mail is sent from. Empty
+        # means the relay does not authenticate: no password is referenced and the platform
+        # sends anonymously, which is a normal shape for a relay on a private network.
+        username: ""
+        # One key, `password`. Applied by hand from `deploy/myota/secrets/` (ADR-0003) and
+        # never carried in a bundle. The username is **not** here: it is not a credential.
         secretName: myota-core-smtp
         # Only for a relay that genuinely cannot do TLS on a network we control.
         allowPlaintext: false

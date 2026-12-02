@@ -236,41 +236,40 @@ the same link a handler would have written.
 # else can reach this Service directly.
 - name: CORE_TRUST_FORWARDED_FOR
   value: "true"
-{{- if $mail.transport }}
+{{- /*
+Mail: the transport, the sender, and — for a relay that authenticates — the password.
+
+Everything that is not a credential comes from the `myota-core-smtp` ConfigMap, included as
+`envFrom` beside this block (`myota.core.envFrom`). The username is in that ConfigMap, not here:
+it is a mailbox, not a secret, and splitting one setting across a Secret and a Deployment is how
+a person changing the relay edits the wrong object.
+
+Only the password is a `secretKeyRef`, and it is referenced only when a username is configured.
+An empty username means "this relay does not authenticate", which is a normal shape for a relay
+on a private network; rendering a password ref anyway would leave the binary with the one
+combination it refuses — a username without a password — if the Secret were absent.
+
+The maildrop transport keeps one inline value, its directory, because it is a path inside this
+container rather than a property of an external service.
+*/ -}}
+{{- if eq $mail.transport "maildrop" }}
 - name: CORE_MAIL_TRANSPORT
   value: {{ $mail.transport | quote }}
 - name: CORE_MAIL_FROM
   value: {{ $mail.from | quote }}
 - name: CORE_MAIL_FROM_NAME
   value: {{ $mail.fromName | quote }}
+- name: CORE_MAIL_DIR
+  value: {{ $mail.maildrop.directory | default "/var/lib/myota/maildrop" | quote }}
+{{- end }}
 {{- if eq $mail.transport "smtp" }}
 {{- $smtp := $mail.smtp }}
-- name: CORE_SMTP_HOST
-  value: {{ required "services.core.mail.smtp.host is required when the transport is smtp" $smtp.host | quote }}
-- name: CORE_SMTP_PORT
-  value: {{ $smtp.port | quote }}
-- name: CORE_SMTP_TLS
-  value: {{ $smtp.tls | quote }}
-- name: CORE_SMTP_ALLOW_PLAINTEXT
-  value: {{ $smtp.allowPlaintext | default false | quote }}
-# Optional as a pair: a relay on the cluster network may accept mail without a
-# credential, and the binary refuses a username without a password.
-- name: CORE_SMTP_USERNAME
-  valueFrom:
-    secretKeyRef:
-      name: {{ $smtp.secretName }}
-      key: username
-      optional: true
+{{- if $smtp.username }}
 - name: CORE_SMTP_PASSWORD
   valueFrom:
     secretKeyRef:
-      name: {{ $smtp.secretName }}
+      name: {{ $smtp.secretName | default "myota-core-smtp" }}
       key: password
-      optional: true
-{{- end }}
-{{- if eq $mail.transport "maildrop" }}
-- name: CORE_MAIL_DIR
-  value: {{ $mail.maildrop.directory | default "/var/lib/myota/maildrop" | quote }}
 {{- end }}
 {{- end }}
 - name: RUST_LOG
@@ -284,6 +283,27 @@ One definition for the API, the worker and the relay. The worker's copy was inli
 would have been a third; three copies of a required environment is three chances to forget a
 variable the process refuses to start without.
 */ -}}
+{{- /*
+The `envFrom` half of the core environment: the SMTP settings ConfigMap, when there is a relay.
+
+Separate from `myota.core.env` because `envFrom` and `env` are different fields, and a template
+that emitted both would be copied into each Deployment's `env:` list and fail to parse. Included
+beside the `env:` block by the three core workloads that can send mail — the API (a registration
+queues, it does not send), the worker (which sends), the relay and the prune CronJob (which need
+the same configuration to start).
+
+Renders nothing when the transport is not `smtp`, so an environment with a maildrop or no mail at
+all is exactly as it was.
+*/ -}}
+{{- define "myota.core.envFrom" -}}
+{{- $mail := .core.mail }}
+{{- if eq $mail.transport "smtp" }}
+envFrom:
+  - configMapRef:
+      name: myota-core-smtp
+{{- end }}
+{{- end }}
+
 {{- define "myota.activity.env" -}}
 {{- $activity := .activity }}
 - name: ACTIVITY_LISTEN_ADDR
