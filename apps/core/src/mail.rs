@@ -7,13 +7,24 @@
 //! The client below is those five commands over a `rustls` stream, with the conversation
 //! tested against a socket that answers the way a server does.
 //!
+//! **Hand-written and untested against a server is how it fails.** The `STARTTLS` branch once
+//! read the `220` for a command it never sent; every test used `maildrop` or `Tls::None`, so
+//! nothing spoke to a relay that offers `STARTTLS`, and the first real send blocked until the
+//! socket timed out. The tests below now drive a scripted server on a real socket and assert
+//! that each command is sent before its reply is read — including `STARTTLS` itself.
+//!
 //! ## Two transports, and why the second exists
 //!
-//! This cluster has no SMTP relay. An email flow that cannot deliver anything cannot be
-//! exercised at all, so a **maildrop** transport writes each rendered message to a file and
-//! reports it delivered. It is selected by `CORE_MAIL_TRANSPORT=maildrop`, refuses to run
-//! when `CORE_ENVIRONMENT=production`, and logs a warning at startup — a transport that
-//! silently discards mail in production is a worse failure than one that refuses to start.
+//! The test environment sends through `mail.spainip.es:587` (mailcow, `STARTTLS`, one mailbox),
+//! configured by the `myota-core-smtp` ConfigMap and the Secret of the same name. The **maildrop**
+//! transport remains for an environment with no relay at all: it writes each rendered message to
+//! a file and reports it delivered, refuses to run when `CORE_ENVIRONMENT=production`, and logs a
+//! warning at startup — a transport that silently discards mail in production is a worse failure
+//! than one that refuses to start.
+//!
+//! The relay's queue id is recorded on the notification, because it is what a bounce cites. It is
+//! read from where relays put it (`250 2.0.0 Ok: queued as 4F2A1C`), not from the second token,
+//! which is the enhanced status code — a `provider_id` of `2.0.0` cites nothing.
 //!
 //! ## Fail closed
 //!
