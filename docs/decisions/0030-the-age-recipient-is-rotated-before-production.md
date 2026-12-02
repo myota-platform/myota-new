@@ -105,7 +105,11 @@ procedure, and it is the reason the work should not be deferred past the product
   exists and which recipient the build is waiting to change.
 - The gate is exercised against its own failure: a placeholder `deploy/fleet/myota/values.yaml`
   makes it exit 1, naming the pre-incident recipient and the procedure to follow.
-- `tools/check_secret_rotation_gate.py` runs inside `make checks-static`, which `make verify`
-  includes, so it is a repository gate rather than a script someone remembers to run.
+- `tools/check_secret_rotation_gate.py` runs inside `make checks-static` (and so `make verify`),
+  **and in the `deploy` workflow's `chart` job**, which is the job that runs on
+  `deploy/fleet/**`. The second matters more: a gate that only runs on a developer's machine
+  is a gate a merge can bypass, and the production bundle is exactly a `deploy/fleet/**`
+  change. The same job runs `tools/check_backup_gate.py`, so the two deferrals that expire
+  with production are enforced side by side.
 - X20's evidence stands beside this: the thirteen versions are unpullable and every remaining
   version carries no `secrets/` path, so the only surviving copies are outside the registry.

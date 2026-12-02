@@ -218,8 +218,8 @@ it. What was done, and what it means:
   - the recipient is the cluster's shared identity, also used by `infra`, `bminfo` and
     `spainip-k3s`, so rotating it is a cross-repository act, not a myota edit.
   The risk the deferral accepts, stated in full: a copy of a deleted chart **and** the age key.
-  Neither has been shown to leak. `tools/check_secret_rotation_gate.py` in `make checks-static`
-  fails the build the moment `deploy/fleet/myota/values.yaml` exists while `.sops.yaml` still names
+  Neither has been shown to leak. `tools/check_secret_rotation_gate.py` (in `make checks-static`, and in the `deploy`
+  workflow, which runs on `deploy/fleet/**`) fails the build the moment `deploy/fleet/myota/values.yaml` exists while `.sops.yaml` still names
   the leaked recipient, so the deferral expires on its own rather than on someone's memory.
 
 ### Rotating the recipient, when it is time

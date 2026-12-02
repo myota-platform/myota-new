@@ -32,6 +32,8 @@ on:
       - 'tools/check_db_schema.py'
       - 'tools/check_deploy.py'
       - 'tools/check_fleet_bundles.py'
+      - 'tools/check_backup_gate.py'
+      - 'tools/check_secret_rotation_gate.py'
       - 'docs/architecture/data-model.md'
       - '.github/workflows/deploy.yml'
   pull_request:
@@ -44,6 +46,8 @@ on:
       - 'tools/check_db_schema.py'
       - 'tools/check_deploy.py'
       - 'tools/check_fleet_bundles.py'
+      - 'tools/check_backup_gate.py'
+      - 'tools/check_secret_rotation_gate.py'
       - 'docs/architecture/data-model.md'
       - '.github/workflows/deploy.yml'
 
@@ -77,6 +81,17 @@ jobs:
 
       - name: bundles pin the chart this repository publishes
         run: python3 tools/check_fleet_bundles.py --check
+
+      # Two deferrals expire when a production bundle is added: the records-bucket backup
+      # (ADR-0020, X3) and the age-recipient rotation (ADR-0030, X32). Both checks read the
+      # repository — no cluster, no credentials — and both refuse the moment
+      # `deploy/fleet/myota/values.yaml` exists without its precondition met. They live in this
+      # job rather than only in `make checks-static` because a gate that runs on one developer's
+      # machine is a gate a merge can bypass, and this job is what runs on `deploy/fleet/**`.
+      - name: every deferral that expires with production has not expired un-noticed
+        run: |
+          python3 tools/check_backup_gate.py
+          python3 tools/check_secret_rotation_gate.py
 
       # A packaged chart is a public artifact. It carried `secrets/` until 0.11.2, which
       # made every secret rotation a version bump and put every ciphertext one age-key leak
