@@ -265,6 +265,20 @@ this is an availability concern, not a nicety.
 A suppressed address does not close the account: the person may still sign in. Suppression is
 released, never deleted, so the history survives.
 
+### Who can see and change the list (A16)
+
+Three operations, and the scope split is deliberate:
+
+| Operation | Scope | Why that one |
+| --- | --- | --- |
+| `GET /v1/admin/email-suppressions` | `audit.read` | it names addresses and why they are blocked — somebody's mail, not a configuration value |
+| `POST /v1/admin/email-suppressions` | `identity.admins.manage` | silencing an address stops all mail to a person; that is an act on an account |
+| `DELETE /v1/admin/email-suppressions/{email}` | `identity.admins.manage` | lifting it lets mail flow again |
+
+An `auditor` can therefore read the list and cannot change it, and `support` can do neither.
+Suppressing an address that already has a released row **re-suppresses** it and clears the
+release: the alternative is an operator who believes an address is blocked while it is not.
+
 ## Templates
 
 Templates live in `core` (`apps/core/src/email.rs`), versioned in code, referenced by id, and

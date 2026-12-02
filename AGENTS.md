@@ -896,6 +896,29 @@ The relay's host, port, TLS mode and sender are configuration (chart values); it
 credential is `myota-core-smtp` with `username` and `password`, applied from SOPS
 and never committed. See [docs/architecture/email-flows.md](docs/architecture/email-flows.md).
 
+- **Reading the ledger is `audit.read`; changing mail delivery is `identity.admins.manage`**
+  ([ADR-0031](docs/decisions/0031-the-administration-reads-split-their-scopes.md)). The
+  notification ledger and the suppression list are readable because they hold somebody's mail
+  and the platform's history; suppressing or releasing an address is an act on an account. Do
+  not collapse the two into one scope — it would let whoever may silence an address also read
+  everyone's mail. Support holds neither, and that is intended.
+- **A redrive cannot reset `notification.attempts`.** The count is the ceiling that stops an
+  infinite retry against a relay that already refused the message; a redrive writes a fresh
+  `ops.job` and leaves it alone. A `delivered` notification is a `409`, a queued or sending one
+  is a `409`, and the endpoint **requires `Idempotency-Key`**.
+- **`ops.idempotency_record` is the idempotency mechanism, and its `scope` is the operation.**
+  `apps/core/src/idempotency.rs` is the only implementation: claim with `INSERT … ON CONFLICT DO
+  NOTHING` before the work, `status = 0` means in flight (`409` to a concurrent replay), then
+  store the response; a replay with the same key and a different request hash is `422
+  about:blank#idempotency-key-reused`. Do not add a second mechanism, and do not reuse an
+  existing scope string for a new operation — keys are unique within a scope, so two operations
+  sharing one would collide.
+- **An administrator's own sessions need no administrative scope.** `GET/DELETE
+  /v1/admin/auth/sessions[/{id}]` is the caller's own list and the handler asserts the session's
+  audience; somebody else's sessions stay behind `identity.admins.manage`. The audit read
+  (`…/identity/admins/{id}/audit`) is `audit.read` and answers `404` for an account with no
+  administrator role.
+
 ## 12. Horizontal scaling is a correctness property
 
 **Any replica must serve any request at any moment, and killing any replica at

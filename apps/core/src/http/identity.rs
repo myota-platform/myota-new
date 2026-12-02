@@ -31,6 +31,11 @@ use crate::session;
 /// An account nobody has used for this long is `idle`.
 const IDLE_AFTER: Duration = Duration::days(30);
 
+/// Reading history is `audit.read`, which `platform_admin` and `auditor` hold — not
+/// `identity.admins.manage`, so managing administrators does not imply reading their
+/// sign-in history.
+const SCOPE_AUDIT: &str = "audit.read";
+
 /// Builds the routes this module owns.
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -56,6 +61,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/v1/admin/identity/admins/{account_id}/sessions/{session_id}",
             delete(revoke_session),
+        )
+        .route(
+            "/v1/admin/identity/admins/{account_id}/audit",
+            get(read_audit),
         )
 }
 
@@ -572,6 +581,114 @@ async fn revoke_session(
     .await;
 
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET /v1/admin/identity/admins/{accountId}/audit`
+///
+/// Every `security_event` for one account, newest first. The table is append-only and every
+/// refused grant, reuse revocation and lockout already lands in it (ADR-0022); this is the
+/// reader that makes it an audit log rather than a table only SQL can see.
+///
+/// `audit.read`, not `identity.admins.manage`: reading history is what an auditor is for, and
+/// a role that may manage administrators should not thereby gain the ability to read every
+/// other administrator's sign-in history. An actor holding both gets the same answer.
+async fn read_audit(
+    State(state): State<AppState>,
+    peer: axum::Extension<crate::http::PeerAddress>,
+    headers: axum::http::HeaderMap,
+    Path(account_id): Path<Uuid>,
+    Query(query): Query<AuditQuery>,
+) -> Result<Response, Problem> {
+    let principal = principal_from(&state, &headers, peer.0 .0.as_ref()).await?;
+    require_scope(&state, &principal, SCOPE_AUDIT).await?;
+
+    // The account has to be an administrator, or the answer is an empty page for every id a
+    // caller happens to try — which is both noise and an enumeration surface.
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM account a
+              WHERE a.id = $1
+                AND EXISTS (SELECT 1
+                              FROM account_role r
+                              JOIN role_definition d ON d.role_code = r.role_code
+                             WHERE r.account_id = a.id
+                               AND r.valid_to IS NULL
+                               AND cardinality(d.scopes) > 0))",
+    )
+    .bind(account_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(internal)?;
+    if !exists {
+        return Err(Problem::new(
+            ProblemType::NotFound,
+            "No administrator with that id.",
+        ));
+    }
+
+    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let (after_time, after_id) = query
+        .cursor
+        .as_deref()
+        .and_then(|cursor| cursor.split_once('|'))
+        .and_then(|(time, id)| {
+            let time = DateTime::parse_from_rfc3339(time).ok()?.with_timezone(&Utc);
+            Some((time, Uuid::parse_str(id).ok()?))
+        })
+        .map_or((None, None), |(time, id)| (Some(time), Some(id)));
+    let event_type = query.event_type.as_deref().filter(|text| !text.is_empty());
+
+    let rows = sqlx::query_as::<_, (Uuid, String, serde_json::Value, DateTime<Utc>)>(
+        "SELECT id, event_type, payload, occurred_at
+           FROM security_event
+          WHERE account_id = $1
+            AND ($2::text IS NULL OR event_type = $2)
+            AND ($3::timestamptz IS NULL OR (occurred_at, id) < ($3, $4))
+          ORDER BY occurred_at DESC, id DESC
+          LIMIT $5",
+    )
+    .bind(account_id)
+    .bind(event_type)
+    .bind(after_time)
+    .bind(after_id)
+    .bind(limit + 1)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(internal)?;
+
+    let mut items: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|(id, event_type, payload, occurred_at)| {
+            serde_json::json!({
+                "id": id,
+                "eventType": event_type,
+                "actorId": payload.get("actorId").cloned().unwrap_or(serde_json::Value::Null),
+                "payload": payload,
+                "occurredAt": occurred_at,
+            })
+        })
+        .collect();
+
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        rows.get(limit as usize - 1)
+            .map(|row| format!("{}|{}", row.3.to_rfc3339(), row.0))
+    } else {
+        None
+    };
+
+    Ok(Json(serde_json::json!({ "items": items, "nextCursor": next_cursor })).into_response())
+}
+
+/// Everything the audit read can filter on.
+#[derive(Debug, Deserialize)]
+struct AuditQuery {
+    /// An opaque cursor from a previous page.
+    cursor: Option<String>,
+    /// Page size.
+    limit: Option<i64>,
+    /// One event type, e.g. `authority.role_grant_refused`.
+    event_type: Option<String>,
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────

@@ -114,11 +114,13 @@ async fn attach_peer(mut request: Request, next: axum::middleware::Next) -> Resp
     next.run(request).await
 }
 
+mod admin_sessions;
 mod authority;
 mod categories;
 mod events;
 mod evidence;
 mod identity;
+mod notifications;
 mod operations;
 mod participant_auth;
 mod participants;
@@ -159,6 +161,10 @@ pub fn router(state: AppState) -> Router {
         .merge(categories::routes())
         // The platform's own state: queue depth, outbox lag, dead letters.
         .merge(operations::routes())
+        // The notification ledger and the suppression list (A16).
+        .merge(notifications::routes())
+        // The administrator's own open sessions (A16).
+        .merge(admin_sessions::routes())
         // The participant surface: registration, recovery, sign-in, the account.
         .merge(participant_auth::routes())
         .route("/v1/admin/auth/reauth", post(reauthenticate))

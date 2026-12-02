@@ -26,15 +26,6 @@
 
 core GET /v1/me/notifications # P9 · the notification ledger has a writer and no participant reader
 core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what they were sent as read
-core GET /v1/admin/notifications # A16 · delivery ledger visible only to SQL
-core GET /v1/admin/notifications/{} # A16 · one notification, for the console's detail view
-core POST /v1/admin/notifications/{}/redrive # A16 · the redrive the delivery-attempt table was built for
-core GET /v1/admin/email-suppressions # A16 · `email_suppression` is written by the worker and read by nobody
-core POST /v1/admin/email-suppressions # A16 · an operator cannot suppress an address by hand
-core DELETE /v1/admin/email-suppressions/{} # A16 · nor lift a suppression that was added in error
-core GET /v1/admin/auth/sessions # A16 · participants can list their sessions; administrators cannot
-core DELETE /v1/admin/auth/sessions/{} # A16 · so an administrator cannot end a session they do not recognise
-core GET /v1/admin/identity/admins/{}/audit # A16 · `security_event` is append-only and shown nowhere
 
 ## geodata
 

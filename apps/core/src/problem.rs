@@ -41,6 +41,12 @@ pub enum ProblemType {
     NotFound,
     /// The operation conflicts with the current state.
     Conflict,
+    /// An `Idempotency-Key` was reused with a different request (A16).
+    ///
+    /// 422 rather than a conflict: the request is well formed and the key is valid — it names
+    /// a different operation, which is a caller bug the API reports rather than executing
+    /// twice under a key that promised once.
+    IdempotencyKeyReused,
     /// A verification was asked for a callsign whose evidence was never uploaded.
     ///
     /// Its own type because the repair is specific: the participant uploads the scan, or the
@@ -77,6 +83,7 @@ impl ProblemType {
             Self::ReauthRequired => "about:blank#reauth-required",
             Self::NotFound => "about:blank#not-found",
             Self::Conflict => "about:blank#conflict",
+            Self::IdempotencyKeyReused => "about:blank#idempotency-key-reused",
             Self::EvidenceMissing => "about:blank#evidence-missing",
             // The contract's 410 example carries `about:blank#not-found`. Repeated
             // here rather than invented, so a client that switches on `type` does
@@ -100,6 +107,7 @@ impl ProblemType {
             }
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict => StatusCode::CONFLICT,
+            Self::IdempotencyKeyReused => StatusCode::UNPROCESSABLE_ENTITY,
             // 409 rather than 422: the request is well formed and the state is what stops
             // it. The repair is either "upload the scan" or "verify with a stated override".
             Self::EvidenceMissing => StatusCode::CONFLICT,
@@ -125,6 +133,7 @@ impl ProblemType {
             Self::ReauthRequired => "Re-authentication required",
             Self::NotFound => "Not found",
             Self::Conflict => "Conflict",
+            Self::IdempotencyKeyReused => "Idempotency key reused",
             Self::EvidenceMissing => "No uploaded evidence",
             Self::Gone => "Challenge expired",
             Self::RateLimited => "Too many requests",

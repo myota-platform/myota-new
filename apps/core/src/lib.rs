@@ -25,6 +25,7 @@ pub mod consume;
 pub mod db;
 pub mod email;
 pub mod http;
+pub mod idempotency;
 pub mod mail;
 pub mod notifications;
 pub mod outbox;

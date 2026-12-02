@@ -88,6 +88,7 @@ no alternatives is a press release; one with no costs is advocacy.
 | [0028](0028-a-draft-programme-can-be-deleted-and-nothing-else-can.md) | A programme that never left draft can be deleted; every published programme is permanent and is archived instead | accepted |
 | [0029](0029-a-stuck-release-is-cleared-by-a-watchdog.md) | A stuck Helm release is cleared by an in-cluster watchdog that deletes the pending record rather than rolling back | accepted |
 | [0030](0030-the-age-recipient-is-rotated-before-production.md) | The age recipient is rotated before production is deployed; the gap is accepted until then and a build check expires the deferral | accepted |
+| [0031](0031-the-administration-reads-split-their-scopes.md) | Reading the notification ledger is `audit.read`; changing mail delivery is `identity.admins.manage`; a redrive cannot reset the attempt ceiling | accepted |
 
 ## Open items
 
@@ -130,6 +131,7 @@ the rule should link back. The mapping:
 | 0028 | §2 Microservices · a draft programme can be deleted; a published one is archive-only |
 | 0029 | §8 Deployment · a stuck release is cleared by a watchdog |
 | 0030 | §8 Deployment · the age recipient is rotated before production |
+| 0031 | §11 Email flows · the ledger is readable and a redrive cannot reset the ceiling |
 
 `tools/check_adrs.py` verifies every ADR has the required sections, a valid
 status, and a matching reference in `AGENTS.md`.

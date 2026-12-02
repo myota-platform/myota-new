@@ -259,7 +259,16 @@ its navigation and this redesign had collapsed. Restoring it.
   admin without a confirmed second factor cannot sign in, so the screen must show
   who is blocked rather than leaving it to be discovered.
 - **Active sessions are listed and revocable per session**, not just "log out
-  everywhere". A suspicious session is identifiable by user agent and address.
+  everywhere". A suspicious session is identifiable by user agent and address. Two
+  endpoints, because they are two acts: `GET/DELETE /v1/admin/auth/sessions[/{id}]` is your
+  **own** list, and needs no administrative scope (an auditor must be able to end a session
+  they no longer recognise); `…/identity/admins/{id}/sessions` is somebody else's, behind
+  `identity.admins.manage`.
+- **The audit trail is readable** at `GET /v1/admin/identity/admins/{accountId}/audit`
+  behind `audit.read` — not `identity.admins.manage`, so managing administrators does not
+  imply reading their sign-in history. Newest first, cursor-paginated, filterable by
+  `eventType`; an account that holds no administrator role is a `404` rather than an empty
+  page, so the endpoint is not an enumeration surface.
 
 ### Rules for participant management
 

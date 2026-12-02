@@ -38,6 +38,9 @@
 //! | `auth.session_revoked` | sign-out, or the session was revoked |
 //! | `auth.mfa_enrolment_started` | a pending TOTP factor was written |
 //! | `auth.mfa_enrolled` | the factor was confirmed with a code |
+//!
+//! The programme, authority and notification events below this one are the same table under
+//! the same rule: a fact worth being able to answer a question about later.
 
 use serde_json::Value;
 use sqlx::PgPool;
@@ -154,6 +157,12 @@ pub mod event {
     pub const ROLE_GRANT_REFUSED: &str = "authority.role_grant_refused";
     /// A revocation was refused because it was the actor's last administrator role.
     pub const ROLE_REVOKE_REFUSED: &str = "authority.role_revoke_refused";
+    /// A notification was queued for another delivery by an operator (A16).
+    pub const NOTIFICATION_REDRIVEN: &str = "notifications.notification_redriven";
+    /// An address was suppressed by hand, so all mail to it stops.
+    pub const EMAIL_SUPPRESSED: &str = "notifications.email_suppressed";
+    /// A suppression was lifted, so mail may flow again.
+    pub const EMAIL_SUPPRESSION_RELEASED: &str = "notifications.email_suppression_released";
 }
 
 /// Writes one audit row.
