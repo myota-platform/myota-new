@@ -359,7 +359,20 @@ pub struct FakeCore {
     /// Whether `/internal/authorize` says yes. A test flips it to check a refusal.
     pub allow: Arc<AtomicBool>,
     /// The programmes this stand-in knows, so `?programme=<slug>` resolves.
-    programmes: Arc<Mutex<Vec<(String, Uuid)>>>,
+    programmes: Arc<Mutex<Vec<ProgrammeFixture>>>,
+}
+
+/// One programme, as `core` would serve it.
+#[derive(Clone)]
+pub struct ProgrammeFixture {
+    /// Its slug, for `?programme=`.
+    pub slug: String,
+    /// Its id.
+    pub id: Uuid,
+    /// The category a new place arrives as.
+    pub default_entity_type: Option<String>,
+    /// The geometry types each accepted category allows here.
+    pub geometry: Vec<(String, Vec<String>)>,
 }
 
 impl FakeCore {
@@ -380,6 +393,7 @@ impl FakeCore {
             .route("/internal/authorize", post(authorize))
             .route("/v1/categories", get(categories))
             .route("/v1/programmes", get(programme_list))
+            .route("/v1/programmes/{programme_id}", get(programme_detail))
             .with_state(state);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -400,10 +414,35 @@ impl FakeCore {
 
     /// Makes `slug` resolve to `id`, as `core` would.
     pub fn register_programme(&self, slug: &str, id: Uuid) {
+        self.register_programme_with(slug, id, Some("summit"), &[("summit", &["Point"][..])]);
+    }
+
+    /// The same, with the default entity type and the per-category geometry policies a
+    /// proposal is validated against.
+    pub fn register_programme_with(
+        &self,
+        slug: &str,
+        id: Uuid,
+        default_entity_type: Option<&str>,
+        geometry: &[(&str, &[&str])],
+    ) {
         self.programmes
             .lock()
             .expect("the programme list")
-            .push((slug.to_string(), id));
+            .push(ProgrammeFixture {
+                slug: slug.to_string(),
+                id,
+                default_entity_type: default_entity_type.map(str::to_string),
+                geometry: geometry
+                    .iter()
+                    .map(|(code, allowed)| {
+                        (
+                            (*code).to_string(),
+                            allowed.iter().map(|kind| (*kind).to_string()).collect(),
+                        )
+                    })
+                    .collect(),
+            });
     }
 
     /// Mints an access token the way `core` does.
@@ -440,8 +479,8 @@ impl FakeCore {
 struct CoreState {
     signing: SigningKey,
     allow: Arc<AtomicBool>,
-    /// The programmes this stand-in says exist, as `(slug, id)`.
-    programmes: Arc<Mutex<Vec<(String, Uuid)>>>,
+    /// The programmes this stand-in says exist.
+    programmes: Arc<Mutex<Vec<ProgrammeFixture>>>,
 }
 
 async fn programme_list(State(state): State<CoreState>) -> Json<Value> {
@@ -449,10 +488,58 @@ async fn programme_list(State(state): State<CoreState>) -> Json<Value> {
     Json(json!({
         "items": entries
             .into_iter()
-            .map(|(slug, id)| json!({ "id": id, "slug": slug, "name": slug, "status": "active" }))
+            .map(|programme| json!({
+                "id": programme.id,
+                "slug": programme.slug,
+                "name": programme.slug,
+                "status": "active",
+                "defaultEntityType": programme.default_entity_type,
+                "entityTypes": programme
+                    .geometry
+                    .iter()
+                    .map(|(code, allowed)| json!({
+                        "code": code,
+                        "geometryPolicy": { "allowed": allowed },
+                    }))
+                    .collect::<Vec<_>>(),
+            }))
             .collect::<Vec<_>>(),
         "nextCursor": null,
     }))
+}
+
+async fn programme_detail(
+    State(state): State<CoreState>,
+    axum::extract::Path(programme_id): axum::extract::Path<Uuid>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let entries = state.programmes.lock().expect("the programme list").clone();
+    match entries
+        .into_iter()
+        .find(|programme| programme.id == programme_id)
+    {
+        Some(programme) => Json(json!({
+            "id": programme.id,
+            "slug": programme.slug,
+            "name": programme.slug,
+            "status": "active",
+            "defaultEntityType": programme.default_entity_type,
+            "entityTypes": programme
+                .geometry
+                .iter()
+                .map(|(code, allowed)| json!({
+                    "code": code,
+                    "geometryPolicy": { "allowed": allowed },
+                }))
+                .collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "type": "about:blank#not-found", "status": 404 })),
+        )
+            .into_response(),
+    }
 }
 
 async fn jwks(State(state): State<CoreState>) -> Json<Value> {

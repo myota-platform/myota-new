@@ -161,6 +161,9 @@ erDiagram
     entity ||--o{ entity_review : "reviewed"
     entity ||--o{ entity_provenance : "derived from"
     entity ||--o{ geodata_audit_event : "audited"
+    entity ||--o{ proposal : "corrected by"
+    proposal ||--o| entity : "becomes"
+    proposal ||--o{ entity_provenance : "source of"
 ```
 
 The spatial catalogue. The only database with `postgis`.
@@ -174,13 +177,23 @@ The spatial catalogue. The only database with `postgis`.
 | `entity_attachment` | `id`, `entity_id`, `kind`, `object_key`, `media_type`, `checksum` | Images held in S3. |
 | `entity_review` | `id`, `entity_id`, `reviewer_id → ext:core`, `decision`, `notes`, `decided_at` | `decision ∈ (approve, reject, needs_info)`. |
 
+### Proposals
+
+A participant cannot write the catalogue. The one write path into `geodata` a participant has is
+a **proposal**: a request for review, carrying the evidence, that an administrator decides.
+Approving it is what creates the entity.
+
+| Table | Key columns | Notes |
+| --- | --- | --- |
+| `proposal` | `id`, `submitted_by → ext:core`, `kind`, `status`, `entity_id`, `programme_id`, `name`, `geom geometry(Geometry,4326)`, `note`, `decided_by`, `decided_at`, `decision_note` | `kind ∈ (new_entity, correction)`; `status ∈ (open, approved, rejected, withdrawn)`. The state machine is in the `CHECK`s: a `correction` names its entity, a `new_entity` names its programme, its name and its geometry — each exactly when its kind says so — and a decided proposal always has a decider while an open one has neither. `withdrawn` is a decision the submitter made: it keeps its row and its time, so the review queue's history stays auditable. Two partial unique indexes stop a participant filling the queue with the same open correction, or the same open place, twice. |
+
 ### Provenance
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
 | `source` | `id`, `name`, `adapter`, `default_format`, `licence`, `attribution`, `homepage` | A data provider. `adapter ∈ (PARKSERVE_US, OSM, GOVERNMENT_GIS, MANUAL)`; `default_format ∈ (geojson, wfs_geojson, arcgis, kml, gpx, shapefile_zip, osm_pbf, csv_wkt)`. |
 | `source_snapshot` | `id`, `source_id`, `checksum`, `object_key`, `feature_count`, `retrieved_at` | The exact bytes an import read. |
-| `entity_provenance` | `entity_id`, `snapshot_id`, `source_feature_id`, `confidence numeric` | Where a published entity came from. |
+| `entity_provenance` | `id`, `entity_id`, `kind`, `snapshot_id`, `source_feature_id`, `proposal_id`, `confidence numeric` | Where an entity came from — and `kind` is the first thing it says. `import` names the snapshot and the source's feature id; `proposal` names the proposal that was approved; `manual` names neither, because an administrator typed the place rather than reading it from a file (A17, A18). A `CHECK` ties each kind to the columns it must carry, so an `import` row with no snapshot and a `proposal` row with no proposal cannot exist. |
 
 ### Imports
 

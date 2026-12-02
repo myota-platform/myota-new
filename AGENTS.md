@@ -1442,6 +1442,22 @@ mechanisms rather than intentions.
 - **Cancellation is the status the worker reads between batches.** No `cancelling` state,
   no drain. A cancelled run's candidates are discarded; a published run refuses cancellation
   because its entities exist.
+- **A participant proposes; an administrator decides** ([ADR-0032](docs/decisions/0032-a-participant-proposes-and-the-place-arrives-in-draft.md)).
+  `proposal` is the one write path a participant has into `geodata`, and it writes **no
+  `entity`**: approving is the transaction that applies the change, with the proposal row read
+  `FOR UPDATE`, so the decision can happen once. The state machine is in the table's `CHECK`s —
+  a `correction` names its entity, a `new_entity` names its programme, name and geometry, a
+  decided proposal has a decider and an `open` one has neither, and `withdrawn` has a time and
+  no decider. Do not move those rules into the handler; do not add a status without adding it
+  to `proposal_status_known` and to `proposal_decision_complete`.
+- **A place accepted from a proposal arrives `draft`, and the provenance says `proposal`.**
+  Publishing it is its own operation (A18). Do not "helpfully" publish on approval: the policy
+  vocabulary has no publish-on-acceptance rule, and adding one here would be a second source of
+  truth for when a place becomes visible.
+- **`entity_provenance.kind` is the first thing the row says.** `import` names the snapshot and
+  the feature, `proposal` names the proposal, `manual` names neither, and a `CHECK` ties each
+  kind to the columns it must carry. A provenance row that names a snapshot for a place nobody
+  imported is a false attribution — the one defect the table exists to prevent.
 
 The state names are the DDL's (`uploaded`, `running`, `review`, `published`, `failed`,
 `cancelled`); `publishing` and `completed` from the design sketch are `running` with

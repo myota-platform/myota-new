@@ -280,6 +280,48 @@ catalogue (`GET /v1/categories`): an unknown or retired code marks the candidate
 `category.unknown`, because an entity whose category no programme accepts is an entity
 nobody can classify.
 
+## Proposals: the participant's one write path
+
+A participant cannot write the catalogue. `POST /v1/proposals` creates a **request for
+review** that carries the evidence, and an administrator's decision is what changes anything.
+
+```mermaid
+stateDiagram-v2
+    [*] --> open : participant submits
+    open --> withdrawn : the submitter changes their mind
+    open --> approved : a reviewer accepts, and the change is applied
+    open --> rejected : a reviewer refuses, with a reason
+    approved --> [*]
+    rejected --> [*]
+    withdrawn --> [*]
+```
+
+| Kind | Carries | Approval does |
+| --- | --- | --- |
+| `new_entity` | programme, name, geometry | creates the `entity` in **`draft`**, with `entity_type_code` from the programme's default type and `entity_provenance(kind='proposal', proposal_id=…)` |
+| `correction` | entity, and a geometry and/or name | applies the change with `revision + 1` and writes an `entity_review` row |
+
+- **Approval is one transaction.** The decision and its effect commit together, so an approved
+  proposal whose entity was never created — and an entity created by an open proposal — are both
+  impossible.
+- **`open` is the only withdrawable state**, and a withdrawn proposal keeps its row and its time.
+  The queue's history is what makes a reviewer's decision auditable.
+- **A decided proposal cannot be decided again**: the row is read `FOR UPDATE`, and the second
+  reviewer gets a `409`.
+- **A rejection needs a note.** "No" is not a reason, and the participant is told why.
+- **A participant's view is their own.** Another participant's proposal is a `404`, not a `403`:
+  whether it exists is a fact about them.
+- **A place accepted from a proposal arrives `draft`.** Publishing it is a separate operation
+  (A18). The policy vocabulary has no "publish on acceptance" rule, and inventing one here would
+  be a second source of truth for when a place is visible.
+- **Duplicate open proposals are refused** by two partial unique indexes: one open correction per
+  participant per entity, and one open place per participant per programme and name.
+
+`entity_provenance` grew a `kind` for this (`import`, `proposal`, `manual`) and its `snapshot_id`
+became nullable, because a place that came from a proposal read the bytes of no file — naming a
+snapshot for it would be a lie about which source was read, which is the one thing that table
+exists to state correctly.
+
 ## State machine
 
 The states are the `import_run.status` values the schema constrains, because that

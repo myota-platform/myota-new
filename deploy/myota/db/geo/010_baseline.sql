@@ -374,3 +374,57 @@ CREATE UNIQUE INDEX IF NOT EXISTS conflation_weight_scope
 -- Nullable on purpose: a GeoJSON that names its own categories leaves this unset, and an
 -- import whose file *does* carry a category still prefers the file's.
 ALTER TABLE source ADD COLUMN IF NOT EXISTS default_category text;
+
+-- ───────────────────────────────────────────────────────────────────────────────
+-- Participant proposals (A17)
+-- ───────────────────────────────────────────────────────────────────────────────
+--
+-- A participant cannot write the catalogue. A proposal is a request for review that carries
+-- the evidence, and an administrator decides it; approving one is what creates the entity.
+--
+-- The state machine is in the CHECKs, not in the service: a correction names its entity and a
+-- new place names its programme, each exactly when its kind says so, and a decided proposal
+-- always has a decider while an open one has neither. `withdrawn` counts as decided by the
+-- participant, which is why it has a time and no decider.
+--
+-- `040_proposals.sql` holds the same `CREATE TABLE` for databases created before this one, and
+-- the reshaping of `entity_provenance` that lets a proposal row say where a place came from.
+CREATE TABLE IF NOT EXISTS proposal (
+    id            uuid        PRIMARY KEY,
+    submitted_by  uuid        NOT NULL,
+    kind          text        NOT NULL,
+    status        text        NOT NULL DEFAULT 'open',
+    entity_id     uuid        REFERENCES entity (id) ON DELETE SET NULL,
+    programme_id  uuid,
+    name          text,
+    geom          geometry(Geometry, 4326),
+    note          text        NOT NULL,
+    decided_by    uuid,
+    decided_at    timestamptz,
+    decision_note text,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    updated_at    timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT proposal_kind_known CHECK (kind IN ('new_entity', 'correction')),
+    CONSTRAINT proposal_status_known CHECK (status IN ('open', 'approved', 'rejected', 'withdrawn')),
+    CONSTRAINT proposal_correction_names_entity
+        CHECK ((kind = 'correction') = (entity_id IS NOT NULL)),
+    CONSTRAINT proposal_new_entity_names_programme
+        CHECK ((kind = 'new_entity') = (programme_id IS NOT NULL)),
+    CONSTRAINT proposal_new_entity_carries_a_place
+        CHECK (kind <> 'new_entity' OR (name IS NOT NULL AND geom IS NOT NULL)),
+    CONSTRAINT proposal_decision_complete CHECK (
+        CASE status
+            WHEN 'open' THEN decided_at IS NULL AND decided_by IS NULL
+            WHEN 'withdrawn' THEN decided_at IS NOT NULL AND decided_by IS NULL
+            ELSE decided_at IS NOT NULL AND decided_by IS NOT NULL
+        END
+    )
+);
+
+CREATE INDEX IF NOT EXISTS proposal_queue ON proposal (created_at) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS proposal_submitter ON proposal (submitted_by, created_at DESC);
+CREATE INDEX IF NOT EXISTS proposal_programme ON proposal (programme_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS proposal_one_open_correction
+    ON proposal (submitted_by, entity_id) WHERE status = 'open' AND kind = 'correction';
+CREATE UNIQUE INDEX IF NOT EXISTS proposal_one_open_place
+    ON proposal (submitted_by, programme_id, lower(name)) WHERE status = 'open' AND kind = 'new_entity';

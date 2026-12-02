@@ -34,6 +34,7 @@ pub mod imports;
 pub mod problem;
 pub mod processing;
 pub mod programmes;
+pub mod proposals;
 pub mod s3;
 pub mod worker;
 

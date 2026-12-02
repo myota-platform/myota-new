@@ -606,15 +606,21 @@ pub async fn promote_batch(
 
         // Provenance in the same transaction as the entity: attribution that can be written
         // later is attribution that can be forgotten.
+        // `kind = 'import'` and the surrogate id are both stated: a provenance row names its
+        // origin as its first fact (ADR-0032), and the primary key is the row id because a
+        // proposal-sourced row has no snapshot. `ON CONFLICT DO NOTHING` now targets the
+        // partial unique index on (entity, snapshot, feature), which is what a re-run of the
+        // same promotion would collide with.
         sqlx::query(
-            "INSERT INTO entity_provenance (entity_id, snapshot_id, source_feature_id, confidence)
-             SELECT $1, r.snapshot_id, $3, 1.0
+            "INSERT INTO entity_provenance (id, entity_id, kind, snapshot_id, source_feature_id, confidence)
+             SELECT $4, $1, 'import', r.snapshot_id, $3, 1.0
                FROM import_run r WHERE r.id = $2
              ON CONFLICT DO NOTHING",
         )
         .bind(entity_id)
         .bind(run)
         .bind(&source_feature_id)
+        .bind(Uuid::new_v4())
         .execute(&mut *transaction)
         .await?;
 

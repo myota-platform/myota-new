@@ -52,7 +52,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             gateway = container "API Gateway" "Single entry point. Holds the composed OpenAPI contract, serves the playground at /docs, routes by prefix, and enforces the session audience against the route class. Stateless; no database." "Go 1.24, Chi"
 
             core = container "core" "Identity, credentials, sessions and MFA, callsigns, roles, programme configuration and content, and the single notification ledger with its operator surfaces (ledger, suppressions, redrive). Also the audit trail and administrator sessions. Two Deployments from one image: core serves HTTP, core-worker claims notification.send jobs and delivers. A relay mode is planned and not built." "Rust 2024, Axum, SQLx"
-            geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_AsMVT, source adapters and imports, conflation, review, and provenance. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
+            geodata = container "geodata" "Spatial catalogue: entities and geometry, the public list/detail reads, vector tiles built with ST_ASMVT, source adapters and imports, conflation, review, and provenance. Also proposals: the one write path a participant has, a request for review that an administrator decides. PostGIS lives only here." "Rust 2024, Axum, SQLx, geozero"
             activity = container "activity" "Activations, live QSO logging, award definitions, evaluation and issuance, statistics. Verifies participant tokens itself, from core's published keys; writes award certificates to the records bucket." "Go 1.24, net/http, pgx"
 
             adminWeb = container "Admin Console" "Operator interface: sign-in with a second factor, imports and review, programmes and awards, identity administration. Holds no token in storage: the refresh credential is an HttpOnly cookie and the access token lives in memory." "Vue 3, Vite" "Static"
@@ -97,7 +97,7 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
 
         gateway -> core "Routes /v1/auth, /v1/me, /v1/programmes, /v1/admin/auth" "HTTPS"
         gateway -> geodata "Routes /v1/entities, /v1/imports, /v1/tiles, /v1/proposals" "HTTPS"
-        participant -> geodata "Reads the published catalogue and the map tiles, anonymously" "HTTPS"
+        participant -> geodata "Reads the published catalogue and the map tiles, anonymously, and proposes a place or a correction" "HTTPS"
         gateway -> activity "Routes /v1/activations, /v1/qsos, /v1/awards, /v1/statistics" "HTTPS"
 
         // ------------------------------------------------------------------
@@ -326,6 +326,22 @@ workspace "MyOTA" "Programme-agnostic outdoor activation platform for amateur ra
             core -> coreDb "Writes the fact to ops.outbox_event in the domain transaction"
             activity -> core "Pulls GET /internal/events?after=<seq>"
             activity -> activityDb "Inserts an idempotent ops.job and advances the cursor"
+        }
+
+        // A participant proposes a place, and an administrator's decision is what creates it.
+        dynamic myota "Proposal" "A participant proposes a place; a reviewer decides it." {
+            participant -> participantWeb "Finds a summit the catalogue does not have"
+            participantWeb -> gateway "POST /v1/proposals"
+            gateway -> geodata "Validates the geometry against the programme's accepted types"
+            geodata -> core "Asks whether the account may propose, and reads the programme's default entity type"
+            geodata -> geoDb "Writes the proposal in open; nothing in entity changes"
+            administrator -> adminWeb "Opens the review queue"
+            adminWeb -> gateway "GET /v1/admin/proposals"
+            gateway -> geodata "Serves the queue, oldest first"
+            administrator -> adminWeb "Approves it"
+            adminWeb -> gateway "POST /v1/admin/proposals/{id}/approve"
+            gateway -> geodata "Checks geodata.review for that programme"
+            geodata -> geoDb "One transaction: the entity in draft, its provenance, and the decision"
         }
 
         // A role change and what it invalidates.

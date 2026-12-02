@@ -29,13 +29,6 @@ core POST /v1/me/notifications/{}/read # P9 · a participant cannot mark what th
 
 ## geodata
 
-geodata GET /v1/proposals # A17 · participant proposals have a table and no API
-geodata POST /v1/proposals # A17 · there is no way for a participant to propose a place
-geodata GET /v1/proposals/{} # A17 · nor to read the one they proposed
-geodata POST /v1/proposals/{}/withdraw # A17 · nor to take it back
-geodata GET /v1/admin/proposals # A17 · the review queue is a table nothing lists
-geodata POST /v1/admin/proposals/{}/approve # A17 · approval exists only as a state the schema allows
-geodata POST /v1/admin/proposals/{}/reject # A17 · and rejection likewise
 geodata POST /v1/entities # A18 · a place can only arrive through an import today
 geodata PATCH /v1/entities/{} # A18 · no correction path, so a wrong import is edited in SQL
 geodata POST /v1/entities/{}/publish # A18 · publication is a status the importer sets, not an act an operator takes
