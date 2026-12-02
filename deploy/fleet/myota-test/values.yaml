@@ -130,10 +130,11 @@ images:
 # exists and its values leave this off, so "off in the chart" cannot become "off here".
 watchdog:
   enabled: true
-  # **Dry run first.** The first deploys of this CronJob log what it would delete and touch
-  # nothing; it is flipped to false only after the acceptance run in X30 has shown it clearing
-  # a planted record and leaving a young one alone.
-  dryRun: true
+  # Live, after the acceptance run in X30 cleared a planted `pending-upgrade` record, left a
+  # `deployed` one alone, and left a young pending one alone (the three runs are in the issue).
+  # Production stays in dry run until it has its own run: an environment that has never seen
+  # the log line `cleared 1` has not been tested, whatever the chart says.
+  dryRun: false
   # Every ten minutes; twenty minutes of age before acting (twice `timeoutSeconds: 900`).
   schedule: "*/10 * * * *"
   minAgeSeconds: 1200
