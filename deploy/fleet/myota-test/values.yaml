@@ -22,8 +22,10 @@ web:
   apps:
     admin-web:
       placeholder: false
+      replicas: 0
     participant-web:
       placeholder: false
+      replicas: 0
   ingress:
     enabled: true
     hosts:
@@ -37,6 +39,13 @@ web:
 services:
   core:
     enabled: true
+    replicas: 0
+    worker:
+      replicas: 0
+    relay:
+      replicas: 0
+    puller:
+      replicas: 0
     # Not `production`: this environment has no mail relay, and the maildrop transport —
     # which writes rendered messages to a file and reports them delivered — is refused in
     # production by the binary itself, not merely by this file.
@@ -72,6 +81,11 @@ services:
       bucketRecords: myota-test-records
   geodata:
     enabled: true
+    replicas: 0
+    worker:
+      replicas: 0
+    relay:
+      replicas: 0
     database:
       host: myota-geo-pgbouncer
     # Object storage is the test environment's own buckets. The credential is the
@@ -96,6 +110,11 @@ services:
 
   activity:
     enabled: true
+    replicas: 0
+    worker:
+      replicas: 0
+    relay:
+      replicas: 0
     database:
       host: myota-activity-pgbouncer
     # The catalogue, for the name and elevation an activation captures, and `core`, for the
@@ -110,6 +129,7 @@ services:
       bucketRecords: myota-test-records
   gateway:
     enabled: true
+    replicas: 0
 
 # `/v1/**` on both hostnames, to the gateway. The front ends keep `/`.
 api:
@@ -167,4 +187,4 @@ watchdog:
 structurizr:
   enabled: true
   host: myota-test-struct.ea7klk.es
-  replicas: 1
+  replicas: 0
