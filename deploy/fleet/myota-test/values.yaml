@@ -76,9 +76,10 @@ services:
     # Callsign evidence lives in the `records` bucket, beside the certificates. Same
     # storage, same credential Secret, different bucket from `geodata`'s imports.
     storage:
-      endpoint: http://silo.silo.svc.cluster.local:9000
-      signingEndpoint: https://silo-api.spainip.es
-      bucketRecords: myota-test-records
+      endpoint: https://hel1.your-objectstorage.com
+      signingEndpoint: https://hel1.your-objectstorage.com
+      region: hel1
+      bucketRecords: spainip-myota-test-records
   geodata:
     enabled: true
     replicas: 0
@@ -93,14 +94,15 @@ services:
     # service starts and refuses an upload with a sentence saying so rather than failing
     # to start.
     storage:
-      endpoint: http://silo.silo.svc.cluster.local:9000
+      endpoint: https://hel1.your-objectstorage.com
       # Presigned URLs are signed for the host a browser can reach. Signing against the
       # in-cluster address produces a URL whose signature no browser can satisfy.
-      signingEndpoint: https://silo-api.spainip.es
-      bucketImports: myota-test-imports
+      signingEndpoint: https://hel1.your-objectstorage.com
+      region: hel1
+      bucketImports: spainip-myota-test-imports
       # Attachments: images and small documents that live as long as their entity, unlike an
       # import's thirty days.
-      bucketContent: myota-test-content
+      bucketContent: spainip-myota-test-content
     # The one remote catalogue this environment is allowed to fetch: the Spanish government's
     # open-data host. https only, no redirects, capped (ADR-0027).
     fetch:
@@ -124,9 +126,10 @@ services:
     # Certificates go to the records bucket — the one whose backups are the irreplaceable
     # ones, because an issuance is a record of something that happened.
     storage:
-      endpoint: http://silo.silo.svc.cluster.local:9000
-      signingEndpoint: https://silo-api.spainip.es
-      bucketRecords: myota-test-records
+      endpoint: https://hel1.your-objectstorage.com
+      signingEndpoint: https://hel1.your-objectstorage.com
+      region: hel1
+      bucketRecords: spainip-myota-test-records
   gateway:
     enabled: true
     replicas: 0
